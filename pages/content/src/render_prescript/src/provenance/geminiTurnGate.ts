@@ -25,8 +25,13 @@ let historicalResponses = new WeakSet<Element>();
 let historicalBlocks = new WeakSet<Element>();
 let liveStreamingBlocks = new WeakSet<Element>();
 
-const isGeminiNewChatPath = (path: string): boolean => /^(?:\/u\/\d+)?\/app\/?(?:\?.*)?$/i.test(path);
-const isGeminiConcreteChatPath = (path: string): boolean => /^(?:\/u\/\d+)?\/app\/[^/?#]+/i.test(path);
+const isGeminiNewChatPath = (path: string): boolean =>
+  /^(?:\/u\/\d+)?(?:\/app\/?|\/gem\/[^/?#]+\/?)(?:\?.*)?$/i.test(path);
+const isGeminiConcreteChatPath = (path: string): boolean =>
+  /^(?:\/u\/\d+)?(?:\/app\/[^/?#]+|\/gem\/[^/?#]+\/[^/?#]+)/i.test(path);
+
+const resolveEventElement = (target: EventTarget | null): Element | null =>
+  target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
 
 const snapshotExistingDomAsHistorical = (): void => {
   if (!isBrowser()) return;
@@ -69,15 +74,18 @@ export const notifyGeminiSubmission = (): void => {
 const onWindowKeydown = (e: KeyboardEvent): void => {
   if (!isGeminiHost()) return;
   if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
-  const target = e.target instanceof Element ? e.target : null;
+  const target = resolveEventElement(e.target);
   if (!target?.closest('.ql-editor, [contenteditable="true"], textarea')) return;
   notifyGeminiSubmission();
 };
 
 const onWindowClick = (e: MouseEvent): void => {
   if (!isGeminiHost()) return;
-  const target = e.target instanceof Element ? e.target : null;
-  const button = target?.closest('button');
+  const target = resolveEventElement(e.target);
+  const button =
+    target?.closest('button') ??
+    (e.composedPath?.().find(node => node instanceof HTMLButtonElement) as HTMLButtonElement | undefined) ??
+    null;
   if (!(button instanceof HTMLButtonElement)) return;
   if (isGeminiControlDisabled(button) || !looksLikeGeminiSendControl(button)) return;
   notifyGeminiSubmission();

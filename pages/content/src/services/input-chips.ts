@@ -776,7 +776,8 @@ class InputChipManager {
     if (!isAistudio && (!this.chips.length || this.flushing || this.sending)) return;
     const anchors = this.adapter.getChipAnchors?.();
     if (!anchors || !anchors.submitButtonSelector) return;
-    const target = e.target as Element | null;
+    const rawTarget = e.target;
+    const target = rawTarget instanceof Element ? rawTarget : rawTarget instanceof Node ? rawTarget.parentElement : null;
     const control = target?.closest?.(anchors.submitButtonSelector) ?? null;
     // Only intercept the composer's own send control; leave unrelated page buttons to their
     // native behaviour. Gemini is handled above with adapter-scoped recognition.

@@ -69,6 +69,9 @@ export const notifyAistudioAppsSubmission = (): void => {
   armed = true;
 };
 
+const resolveEventElement = (target: EventTarget | null): Element | null =>
+  target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+
 const onWindowKeydown = (e: KeyboardEvent): void => {
   if (!isAistudioAppsHost()) return;
   const hasPrimaryModifier = (e.ctrlKey && !e.metaKey) || (e.metaKey && !e.ctrlKey);
@@ -82,7 +85,7 @@ const onWindowKeydown = (e: KeyboardEvent): void => {
   ) {
     return;
   }
-  const target = e.target instanceof Element ? e.target : null;
+  const target = resolveEventElement(e.target);
   if (target?.closest('.monaco-editor')) return;
   if (
     !target?.closest(
@@ -96,7 +99,7 @@ const onWindowKeydown = (e: KeyboardEvent): void => {
 
 const onWindowClick = (e: MouseEvent): void => {
   if (!isAistudioAppsHost()) return;
-  const target = e.target instanceof Element ? e.target : null;
+  const target = resolveEventElement(e.target);
   const form = target?.closest('ms-code-assistant-chat, ms-applet-generator-form');
   if (!form) return;
   const button = target?.closest(

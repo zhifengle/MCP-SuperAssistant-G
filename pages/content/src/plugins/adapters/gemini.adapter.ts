@@ -637,6 +637,42 @@ export class GeminiAdapter extends BaseAdapterPlugin {
         return false;
       }
 
+      // Firefox rejects synthetic drop events with fake DataTransfer objects; use a real file input first.
+      const isFirefox = navigator.userAgent.toLowerCase().includes('firefox');
+      if (isFirefox || options?.inputElement) {
+        const fileInput =
+          options?.inputElement ??
+          document.querySelector<HTMLInputElement>(this.getSelector('fileInput'));
+        if (fileInput) {
+          try {
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(file);
+            fileInput.files = dataTransfer.files;
+            fileInput.dispatchEvent(new Event('input', { bubbles: true }));
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+            const previewFound = await this.checkFilePreview();
+            this.emitExecutionCompleted(
+              'attachFile',
+              {
+                fileName: file.name,
+                fileType: file.type,
+                fileSize: file.size,
+                inputElement: fileInput.tagName,
+              },
+              {
+                success: true,
+                previewFound,
+                method: 'file-input',
+              },
+            );
+            this.context.logger.debug(`File attached via file input: ${file.name}`);
+            return true;
+          } catch (inputError) {
+            this.context.logger.warn('File input attachment failed, falling back to drop simulation:', inputError);
+          }
+        }
+      }
+
       // Load drop listener script into page context
       const success = await this.injectFileDropListener();
       if (!success) {
