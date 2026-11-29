@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { withPageConfig } from '@extension/vite-config';
+import { DIST_DIR_NAME } from '@extension/env';
 import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
 
@@ -13,7 +14,7 @@ export default withPageConfig({
     },
   },
   build: {
-    outDir: resolve(rootDir, '..', '..', 'dist', 'options'),
+    outDir: resolve(rootDir, '..', '..', DIST_DIR_NAME, 'options'),
     rollupOptions: {
       input: resolve(rootDir, 'index.html'),
     },

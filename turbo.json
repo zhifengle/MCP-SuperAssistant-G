@@ -7,18 +7,18 @@
   "tasks": {
     "ready": {
       "dependsOn": ["^ready"],
-      "outputs": ["../../dist/**", "dist/**"],
+      "outputs": ["../../dist/**", "../../dist-firefox/**", "dist/**"],
       "cache": false
     },
     "dev": {
       "dependsOn": ["ready"],
-      "outputs": ["../../dist/**", "dist/**"],
+      "outputs": ["../../dist/**", "../../dist-firefox/**", "dist/**"],
       "cache": false,
       "persistent": true
     },
     "build": {
       "dependsOn": ["ready", "^build"],
-      "outputs": ["../../dist/**", "dist/**"],
+      "outputs": ["../../dist/**", "../../dist-firefox/**", "dist/**"],
       "cache": false
     },
     "e2e": {
