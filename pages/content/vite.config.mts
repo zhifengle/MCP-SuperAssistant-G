@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { makeEntryPointPlugin } from '@extension/hmr';
 import { withPageConfig } from '@extension/vite-config';
-import { IS_DEV } from '@extension/env';
+import { DIST_DIR_NAME, IS_DEV } from '@extension/env';
 import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
 
@@ -23,7 +23,7 @@ export default withPageConfig({
       formats: ['iife'],
       entry: resolve(srcDir, 'index.ts'),
     },
-    outDir: resolve(rootDir, '..', '..', 'dist', 'content'),
+    outDir: resolve(rootDir, '..', '..', DIST_DIR_NAME, 'content'),
     rollupOptions: {
       input: {
         content: resolve(srcDir, 'index.ts'),

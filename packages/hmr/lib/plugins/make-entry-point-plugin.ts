@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PluginOption } from 'vite';
-import { IS_FIREFOX } from '@extension/env';
+import { DIST_DIR_NAME, IS_FIREFOX } from '@extension/env';
 
 /**
  * make entry point file for content script cache busting
@@ -64,11 +64,11 @@ export function makeEntryPointPlugin(): PluginOption {
  */
 function extractContentDir(outputDir: string) {
   const parts = outputDir.split(path.sep);
-  const distIndex = parts.indexOf('dist');
+  const distIndex = parts.indexOf(DIST_DIR_NAME);
 
   if (distIndex !== -1 && distIndex < parts.length - 1) {
     return parts.slice(distIndex + 1);
   }
 
-  throw new Error('Output directory does not contain "dist"');
+  throw new Error(`Output directory does not contain "${DIST_DIR_NAME}"`);
 }
