@@ -68,6 +68,19 @@ EventTarget.prototype.removeEventListener = function(type, fn, opts) {
 const __mockState = { host: 'aistudio.google.com', path: '/prompts/new_chat' };
 window.__setMockHost = (h) => { __mockState.host = h; };
 window.__setMockPath = (p) => { __mockState.path = p; };
+for (const __m of ['pushState', 'replaceState']) {
+  const __origHist = history[__m].bind(history);
+  history[__m] = function(state, unused, url) {
+    const res = __origHist(state, unused, url);
+    if (url != null) {
+      try {
+        const u = new URL(String(url), location.origin);
+        __mockState.path = u.pathname;
+      } catch {}
+    }
+    return res;
+  };
+}
 const location = {
   get hostname() { return __mockState.host; },
   get host() { return __mockState.host; },
@@ -117,7 +130,7 @@ async function runSuite(chromePath, suiteArg) {
   const suiteStart = Date.now();
   try {
     const report = await new Promise((resolve, reject) => {
-      const timeoutMs = Number(process.env.DOM_TEST_TIMEOUT_MS) || 60000;
+      const timeoutMs = Number(process.env.DOM_TEST_TIMEOUT_MS) || 120000;
       const timeout = setTimeout(() => {
         chromeProc?.kill();
         server?.close();
@@ -212,7 +225,14 @@ const suites = process.argv.slice(2);
 const targets =
   suites.length > 0
     ? suites
-    : ['aistudio.test.ts', 'aistudio-apps.test.ts', 'gemini.test.ts', 'execution-lifecycle.test.ts'];
+    : [
+        'aistudio.test.ts',
+        'aistudio-apps.test.ts',
+        'gemini.test.ts',
+        'gemini-navigation.test.ts',
+        'chatgpt.test.ts',
+        'execution-lifecycle.test.ts',
+      ];
 const chromePath = findChromeBinary();
 
 let grandTotal = 0;

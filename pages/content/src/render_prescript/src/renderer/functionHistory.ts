@@ -12,9 +12,11 @@ import {
   getPreviousExecution,
 } from '../mcpexecute/storage';
 import { displayResult } from './components';
+import { getCurrentConversationSessionId, isSameConversationContext } from '../provenance/conversationRoute';
 import {
   createAistudioInvocationId,
   getAistudioProvenance,
+  isAistudioDeliveryAuthorized,
   isAistudioHost,
   registerAistudioInvocation,
 } from '../provenance/aistudioTurnGate';
@@ -206,6 +208,27 @@ export const updateHistoryPanel = (
       }
 
       logger.debug(`Re-executing function ${executionData.functionName} with arguments:`, executionData.params);
+      const executionOriginHref = typeof window !== 'undefined' ? window.location.href : '';
+      const executionSessionId = getCurrentConversationSessionId();
+      const startedOnAistudioPlayground = isAistudioHost();
+      const hasNavigatedAway = (): boolean => {
+        if (typeof window === 'undefined') return false;
+        if (startedOnAistudioPlayground) {
+          if (!isAistudioHost()) return true;
+          if (provenance) {
+            return !isAistudioDeliveryAuthorized(provenance, invocationId, executionData.callId);
+          }
+          return (
+            Boolean(executionOriginHref) &&
+            !isSameConversationContext(executionOriginHref, window.location.href, executionSessionId)
+          );
+        }
+        if (isAistudioHost()) return true;
+        return (
+          Boolean(executionOriginHref) &&
+          !isSameConversationContext(executionOriginHref, window.location.href, executionSessionId)
+        );
+      };
 
       try {
         // Use async/await with the new mcpClient API
@@ -231,10 +254,18 @@ export const updateHistoryPanel = (
 
         restoreReExecuteBtn();
         applyExecutionStatusClass(fnBlock as HTMLElement | null, 'succeeded');
+        const navigatedAway = hasNavigatedAway();
         displayResult(resultsPanel, loadingIndicator, true, result, performance.now() - t0, {
           provenance,
           invocationId,
+          skipAutoDelivery: navigatedAway,
+          originHref: executionOriginHref,
+          turnSessionId: executionSessionId,
         });
+
+        if (navigatedAway) {
+          return;
+        }
 
         // Update the execution record with new timestamp
         // Always use the current URL context when storing execution data
@@ -257,6 +288,8 @@ export const updateHistoryPanel = (
 
         const errorMessage = formatToolErrorMessage(rawErrorMessage);
 
+        const navigatedAway = hasNavigatedAway();
+
         useToolStore.getState().completeToolExecution(executionId, null, isCancelled ? 'cancelled' : isTimedOut ? 'timed_out' : 'failed', errorMessage);
         if (isCurrentRun()) {
           restoreReExecuteBtn();
@@ -264,7 +297,9 @@ export const updateHistoryPanel = (
           displayResult(resultsPanel, loadingIndicator, false, errorMessage, performance.now() - t0, {
             provenance,
             invocationId,
-            skipAutoDelivery: isCancelled,
+            skipAutoDelivery: isCancelled || navigatedAway,
+            originHref: executionOriginHref,
+            turnSessionId: executionSessionId,
           });
         }
       }
