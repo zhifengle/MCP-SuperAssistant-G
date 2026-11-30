@@ -1599,8 +1599,10 @@ export class AutomationService {
   /** Exact renderer card that owns the result panel for this call. */
   private findCardIdForCall(callId?: string): string | null {
     if (!callId) return null;
-    const panels = document.querySelectorAll<HTMLElement>('.function-results-panel[data-call-id]');
-    for (const panel of Array.from(panels)) {
+    const panels = Array.from(document.querySelectorAll<HTMLElement>('.function-results-panel[data-call-id]'));
+    // Search newest-first so repeated call_id="1" across multiple turns matches the latest card.
+    for (let i = panels.length - 1; i >= 0; i--) {
+      const panel = panels[i];
       if (panel.getAttribute('data-call-id') === callId) {
         return panel.closest('.function-block')?.getAttribute('data-block-id') ?? null;
       }
@@ -1620,7 +1622,14 @@ export class AutomationService {
     // A block that already completed (result body or success/error status) is not current work even
     // if a stale loading class was left behind by a remount. Genuinely incomplete sources have no
     // result body and still follow the positive-evidence checks below.
-    if (block.classList.contains('exec-success') || block.classList.contains('exec-error')) return false;
+    if (
+      block.classList.contains('exec-success') ||
+      block.classList.contains('exec-error') ||
+      block.classList.contains('exec-timed-out') ||
+      block.classList.contains('exec-cancelled')
+    ) {
+      return false;
+    }
     if (block.querySelector('.function-result-success, .function-result-error')) return false;
 
     const baseId = this.getBlockBaseId(block);

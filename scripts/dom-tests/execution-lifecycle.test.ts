@@ -7,6 +7,7 @@ import { useToolStore } from '@src/stores/tool.store';
 import { useUIStore } from '@src/stores/ui.store';
 import { eventBus } from '@src/events';
 import { isCancelledToolError, isTimeoutToolError } from '@src/types/stores';
+import { automationService } from '@src/services/automation.service';
 
 declare global {
   interface Window {
@@ -336,6 +337,35 @@ async function main() {
     });
     useToolStore.getState().completeToolExecution(execId, { ok: true }, 'succeeded');
     assert(reExecBtn.disabled, 'executionLifecycle must NOT override disabled=true when caller handles onSettled');
+  });
+
+  // Test 8: Newest-first card lookup for repeated call_id and terminal exec-* classes excluded from loading check
+  await runTest('AutomationService resolves newest card for repeated call_id and ignores timed-out/cancelled loading blocks', async () => {
+    automationService.cleanup();
+    document.body.innerHTML = '';
+    const makeTurnCard = (blockId: string, callId: string) => {
+      const block = document.createElement('div');
+      block.className = 'function-block';
+      block.setAttribute('data-block-id', blockId);
+      const panel = document.createElement('div');
+      panel.className = 'function-results-panel';
+      panel.setAttribute('data-call-id', callId);
+      block.appendChild(panel);
+      document.body.appendChild(block);
+      return block;
+    };
+    makeTurnCard('block-turn-1', '1');
+    makeTurnCard('block-turn-2', '1');
+    const resolved = (automationService as any).findCardIdForCall('1');
+    assert(resolved === 'block-turn-2', `Expected newest card block-turn-2, got ${resolved}`);
+
+    const timedOutBlock = makeTurnCard('block-timed-out', '2');
+    timedOutBlock.classList.add('function-loading', 'exec-timed-out');
+    assert(!(automationService as any).isLoadingBlockCurrent(timedOutBlock), 'exec-timed-out block must not be treated as current loading');
+
+    const cancelledBlock = makeTurnCard('block-cancelled', '3');
+    cancelledBlock.classList.add('function-loading', 'exec-cancelled');
+    assert(!(automationService as any).isLoadingBlockCurrent(cancelledBlock), 'exec-cancelled block must not be treated as current loading');
   });
 
   window.__testResults = results;
