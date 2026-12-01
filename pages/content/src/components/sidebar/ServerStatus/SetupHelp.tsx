@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useI18n } from '@extension/shared';
-import { telemetry } from '../../../utils/telemetry';
 
 const TRANSPORT_FLAG: Record<string, string> = { sse: 'sse', 'streamable-http': 'streamableHttp', websocket: 'ws' };
 
@@ -26,7 +25,7 @@ export function proxyCommand(connectionType: string, serverUri: string): string 
   return `npx -y @srbhptl39/mcp-superassistant-proxy@latest --config ./config.json --outputTransport ${flag}${port}`;
 }
 
-const Step = ({ n, title, code, onCopy }: { n: number; title: string; code?: string; onCopy?: () => void }) => {
+const Step = ({ n, title, code }: { n: number; title: string; code?: string }) => {
   const [copied, setCopied] = useState(false);
   const { t } = useI18n();
   const copy = () => {
@@ -34,7 +33,6 @@ const Step = ({ n, title, code, onCopy }: { n: number; title: string; code?: str
     void navigator.clipboard.writeText(code).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-      onCopy?.();
     });
   };
   return (
@@ -65,7 +63,6 @@ const Step = ({ n, title, code, onCopy }: { n: number; title: string; code?: str
 const SetupHelp = ({ connectionType, serverUri }: { connectionType: string; serverUri: string }) => {
   const [open, setOpen] = useState(true);
   const { t } = useI18n();
-  const copied = () => telemetry('setup_copy');
   return (
     <div className="mx-3 mb-2 rounded-md border border-slate-200 p-2.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-300">
       <button
@@ -80,12 +77,11 @@ const SetupHelp = ({ connectionType, serverUri }: { connectionType: string; serv
           <li className="text-slate-500 dark:text-slate-400">
             {t('setup.intro')}
           </li>
-          <Step n={1} title={t('setup.step1')} code={CONFIG} onCopy={copied} />
+          <Step n={1} title={t('setup.step1')} code={CONFIG} />
           <Step
             n={2}
             title={t('setup.step2')}
             code={proxyCommand(connectionType, serverUri)}
-            onCopy={copied}
           />
           <Step n={3} title={t('setup.step3')} />
           <li>

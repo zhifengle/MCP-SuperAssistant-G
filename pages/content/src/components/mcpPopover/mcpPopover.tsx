@@ -10,7 +10,6 @@ import { generateInstructionReminder } from '../sidebar/Instructions/instruction
 import { useToolStore } from '../../stores/tool.store';
 import { AutomationService } from '../../services/automation.service';
 import { createLogger } from '@extension/shared/lib/logger';
-import { telemetry } from '../../utils/telemetry';
 
 
 const logger = createLogger('mcpPopover');
@@ -954,7 +953,6 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
         logger.debug(`Attempting to insert text using ${activePlugin.name} adapter`);
         const success = await insertText(instructions, { source: 'instructions' });
         if (success) {
-          telemetry('instructions');
           setInsertStatus('inserted');
           logger.debug(`Text inserted successfully using ${activePlugin.name} adapter`);
         } else {
@@ -1032,7 +1030,6 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
       try {
         const success = await insertText(reminder, { source: 'instructions', label: t('chips.mcpReminder') });
         if (success) {
-          telemetry('instructions');
           setRemindStatus('reminded');
           logger.debug(`Reminder inserted successfully using ${activePlugin.name} adapter (${reminder.length} chars)`);
         } else {

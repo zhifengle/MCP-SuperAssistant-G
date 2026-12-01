@@ -10,7 +10,6 @@ import {
 import { readEditableText } from '../render_prescript/src/provenance/geminiControls';
 import { useToolStore } from '../stores/tool.store';
 import { generateBrowserPrimer } from '../components/sidebar/Instructions/instructionGeneratorCompact';
-import { telemetry } from '../utils/telemetry';
 
 const logger = createLogger('InputChips');
 
@@ -377,7 +376,6 @@ class InputChipManager {
     this.ensureUI(anchors);
     this.ensureListeners();
     this.ensureWatchdog();
-    telemetry('chip');
     return true;
   }
 

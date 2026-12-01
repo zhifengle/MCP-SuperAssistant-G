@@ -17,7 +17,6 @@ import {
 } from '../parser/jsonFunctionParser';
 import { createLogger } from '@extension/shared/lib/logger';
 import { MCP_TOOL_CALL_SETTLE_TIMEOUT_MS, setI18nAttr } from '@extension/shared';
-import { telemetry } from '../../../utils/telemetry';
 import {
   claimAistudioAutomaticInvocation,
   getAistudioCycleEpoch,
@@ -1605,7 +1604,6 @@ const AutoExecutionUtils = {
                     releaseUnknownAuto(functionDetails.unknownInfo, activeBlock ?? functionDetails.cardEl);
                     return;
                   }
-                  telemetry('auto_execute');
                   const queuedButton = activeBlock.querySelector<HTMLButtonElement>('.execute-button');
                   if (!queuedButton) {
                     releaseAistudioAutomaticInvocation(functionDetails.invocationId);
@@ -2071,7 +2069,6 @@ const renderCard = (
       applyThemeClass(blockDiv, block.parentElement);
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
-      telemetry('card');
       block.style.display = 'none';
     } else {
       return;
@@ -2588,7 +2585,6 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
       applyThemeClass(blockDiv, block.parentElement);
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
-      telemetry('card');
       block.style.display = 'none';
     } else {
       if (CONFIG.debug) logger.warn('Function call block has no parent element, cannot insert rendered block');

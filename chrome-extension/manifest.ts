@@ -62,8 +62,8 @@ export function buildBrowserSpecificSettings(isFirefox: boolean) {
       gecko: {
         // Project-owned add-on ID; never the upstream mcpsuperassistant.ai address.
         id: 'mcp-superassistant-g@andrewngcanton-gif.github.io',
-        // Firefox 140+ built-in consent; telemetry.ts honours it.
-        data_collection_permissions: { required: ['none'], optional: ['technicalAndInteraction'] },
+        // Firefox 140+ built-in declaration: no data collection.
+        data_collection_permissions: { required: ['none'] },
       },
     },
   };
@@ -91,14 +91,14 @@ const manifest = {
   default_locale: 'en',
   name: 'MCP SuperAssistant G',
   // Chrome builds omit this block entirely; Firefox builds keep the project-owned add-on ID and
-  // the data-collection consent declaration.
+  // the no-data-collection declaration.
   ...buildBrowserSpecificSettings(isFirefoxBuild),
   version: packageJson.version,
   version_name: `v${packageJson.version}`,
   description: 'MCP SuperAssistant G',
-  host_permissions: buildHostPermissions(hasGa),
+  host_permissions: buildHostPermissions(false),
 
-  permissions: ['storage', 'clipboardWrite', 'tabs', 'scripting', 'activeTab', 'alarms'],
+  permissions: ['storage', 'clipboardWrite', 'tabs', 'scripting', 'activeTab'],
   optional_host_permissions: ['<all_urls>'],
   options_page: 'options/index.html',
   commands: {
