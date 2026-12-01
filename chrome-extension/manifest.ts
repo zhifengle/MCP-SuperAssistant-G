@@ -24,8 +24,6 @@ const manifest = {
   browser_specific_settings: {
     gecko: {
       id: 'admin@mcpsuperassistant.ai', // must match the published AMO listing
-      // Firefox 140+ built-in consent; telemetry.ts honours it.
-      data_collection_permissions: { required: ['none'], optional: ['technicalAndInteraction'] },
     },
   },
   version: packageJson.version,
@@ -41,7 +39,6 @@ const manifest = {
     '*://*.gemini.google.com/*',
     '*://*.aistudio.google.com/*',
     '*://*.openrouter.ai/*',
-    '*://*.google-analytics.com/*',
     '*://*.chat.deepseek.com/*',
     '*://*.t3.chat/*',
     '*://*.chat.mistral.ai/*',
@@ -54,7 +51,7 @@ const manifest = {
     '*://*.claude.ai/*',
   ],
 
-  permissions: ['storage', 'clipboardWrite', 'tabs', 'scripting', 'activeTab', 'alarms'],
+  permissions: ['storage', 'clipboardWrite', 'tabs', 'scripting', 'activeTab'],
   optional_host_permissions: ['<all_urls>'],
   options_page: 'options/index.html',
   commands: {

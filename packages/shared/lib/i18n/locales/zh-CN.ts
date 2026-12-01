@@ -104,14 +104,6 @@ export const zhCN: Record<MessageKey, string> = {
   'sidebar.tabSettings': '设置',
   'sidebar.toolsCountTooltip': '已启用{enabled}/{total}个工具',
 
-  'consent.bannerText': '分享匿名使用统计以帮助改进MCP SuperAssistant，绝不收集对话或页面内容。',
-  'consent.noThanks': '不用了',
-  'consent.allow': '允许',
-  'consent.pageTitle': '是否分享匿名使用统计？',
-  'consent.granted': '感谢！你随时可以在设置中修改此选项。',
-  'consent.body':
-    '统计各功能与站点的使用次数有助于我们及时发现并修复问题。我们绝不收集对话、页面内容、URL或工具详情。Firefox将弹出确认提示。',
-
   'server.connected': '已连接',
   'server.reconnecting': '重连中',
   'server.reconnectingEllipsis': '重连中…',
@@ -328,12 +320,6 @@ export const zhCN: Record<MessageKey, string> = {
   'options.sendRightAwayHint': '内容插入输入框后自动提交发送。',
   'options.messageTemplateSummary': '消息模板',
   'options.placeholdersLabel': '可用占位符：',
-  'options.telemetryTitle': '使用统计',
-  'options.telemetryDesc': '用于了解功能与站点使用情况的匿名计数。',
-  'options.shareStatsLabel': '分享匿名使用统计',
-  'options.shareStatsHint':
-    '仅发送随机安装ID、扩展版本、浏览器与系统信息、所支持的AI站点使用情况及各功能调用次数。绝不发送对话内容、页面内容、URL、工具名称或参数。',
-  'options.firefoxStatsNeedPermission': 'Firefox尚未授予统计权限，因此不会发送任何数据。',
 
   'grant.title': '允许浏览器访问',
   'grant.allowed': '已允许访问，你可以关闭此窗口。',

@@ -16,7 +16,6 @@ import {
 } from '../parser/jsonFunctionParser';
 import { createLogger } from '@extension/shared/lib/logger';
 import { setI18nAttr, TOOL_TIMEOUT_DEFAULTS } from '@extension/shared';
-import { telemetry } from '../../../utils/telemetry';
 import { useToolStore } from '../../../stores/tool.store';
 import { isTerminalExecutionStatus } from '../../../types/stores';
 import { bindCardExecutionLifecycle } from './executionLifecycle';
@@ -1344,7 +1343,6 @@ const AutoExecutionUtils = {
                     useToolStore.getState().cancelToolExecution(queuedExecId, 'Execute button unavailable');
                     return;
                   }
-                  telemetry('auto_execute');
                   if (functionDetails.invocationId) {
                     queuedButton.setAttribute('data-mcp-invocation-id', functionDetails.invocationId);
                   }
@@ -1606,7 +1604,6 @@ const renderCard = (
       // insertBefore(card, block) in segment order stacks card0..cardN above the hidden pre.
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
-      telemetry('card');
       block.style.display = 'none';
     } else {
       return;
@@ -2040,7 +2037,6 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
     if (block.parentNode) {
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
-      telemetry('card');
       block.style.display = 'none';
     } else {
       if (CONFIG.debug) logger.warn('Function call block has no parent element, cannot insert rendered block');
