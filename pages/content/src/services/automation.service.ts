@@ -23,6 +23,7 @@ import {
   isFirstTurnIdMigration,
   isSameConversationContext,
 } from '../render_prescript/src/provenance/conversationRoute';
+import { getKnownAdvertisedToolNames, isLocalMetaTool } from '../render_prescript/src/utils/metaToolNames';
 import { useCurrentAdapter } from '../hooks/useAdapter';
 import { eventBus } from '../events/event-bus';
 import {
@@ -55,10 +56,12 @@ let storeRefs: {
   getUserPreferences: (() => Promise<any>) | null;
   getCurrentAdapterState: (() => Promise<any>) | null;
   getEnabledTools: (() => Promise<Set<string>>) | null;
+  getAvailableToolNames: (() => Promise<Set<string>>) | null;
 } = {
   getUserPreferences: null,
   getCurrentAdapterState: null,
   getEnabledTools: null,
+  getAvailableToolNames: null,
 };
 
 // Initialize store access functions
@@ -94,6 +97,11 @@ async function initializeStoreAccess() {
     storeRefs.getEnabledTools = async () => {
       const { useToolStore } = await import('../stores/tool.store');
       return new Set(useToolStore.getState().enabledTools);
+    };
+
+    storeRefs.getAvailableToolNames = async () => {
+      const { useToolStore } = await import('../stores/tool.store');
+      return new Set(useToolStore.getState().availableTools.map(tool => tool.name));
     };
 
     logger.debug('[AutomationService] Store access functions initialized');
@@ -341,10 +349,11 @@ export class AutomationService {
       const { useUIStore } = await import('../stores/ui.store');
       const { useToolStore } = await import('../stores/tool.store');
 
-      const publishToolEnablement = (enabled: Set<string>) => {
+      const publishToolEnablement = (enabled: Set<string>, available: Array<{ name: string }>) => {
         (window as any).__mcpToolEnablement = Array.from(enabled);
+        (window as any).__mcpAvailableToolNames = available.map(tool => tool.name);
       };
-      publishToolEnablement(useToolStore.getState().enabledTools);
+      publishToolEnablement(useToolStore.getState().enabledTools, useToolStore.getState().availableTools);
       let previousEnabled = new Set(useToolStore.getState().enabledTools);
       let previousPreferences: any = useUIStore.getState().preferences;
 
@@ -374,7 +383,7 @@ export class AutomationService {
             if (isAistudioHost()) cancelAistudioInFlightWork();
           }
           previousEnabled = new Set(state.enabledTools);
-          publishToolEnablement(state.enabledTools);
+          publishToolEnablement(state.enabledTools, state.availableTools);
           void this.exposeAutomationStateToWindow();
         }),
       );
@@ -971,6 +980,16 @@ export class AutomationService {
         this.markContextCancelled(detail);
         return false;
       }
+      if (detail.functionName) {
+        const enabledTools = await storeRefs.getEnabledTools?.();
+        if (enabledTools && enabledTools.size === 0) {
+          const availableTools = await storeRefs.getAvailableToolNames?.();
+          if (isLocalMetaTool(detail.functionName, availableTools && availableTools.size > 0 ? availableTools : enabledTools)) {
+            this.markContextCancelled(detail);
+            return false;
+          }
+        }
+      }
       return true;
     }
     if (!isAistudioDeliveryAuthorized(detail.provenance, detail.invocationId, detail.callId)) {
@@ -987,10 +1006,11 @@ export class AutomationService {
       this.markContextCancelled(detail);
       return false;
     }
-    const isMeta = detail.functionName === 'get_tool_schema' || detail.functionName === 'tool_lookup';
+    const availableTools = await storeRefs.getAvailableToolNames?.();
+    const advertised = availableTools && availableTools.size > 0 ? availableTools : enabledTools;
+    const isMeta = isLocalMetaTool(detail.functionName, advertised);
     if (isMeta) {
-      const discoveryOn = preferences.autoDiscovery !== false && enabledTools.size > 0;
-      if (!discoveryOn) {
+      if (enabledTools.size === 0) {
         this.markContextCancelled(detail);
         return false;
       }
@@ -1027,6 +1047,15 @@ export class AutomationService {
         this.markContextCancelled(detail);
         return false;
       }
+      if (detail.functionName) {
+        const enabledTools = (window as any).__mcpToolEnablement as string[] | undefined;
+        if (Array.isArray(enabledTools) && enabledTools.length === 0) {
+          if (isLocalMetaTool(detail.functionName, getKnownAdvertisedToolNames(enabledTools))) {
+            this.markContextCancelled(detail);
+            return false;
+          }
+        }
+      }
       return true;
     }
     if (!isAistudioDeliveryAuthorized(detail.provenance, detail.invocationId, detail.callId)) {
@@ -1043,10 +1072,9 @@ export class AutomationService {
       this.markContextCancelled(detail);
       return false;
     }
-    const isMeta = detail.functionName === 'get_tool_schema' || detail.functionName === 'tool_lookup';
+    const isMeta = isLocalMetaTool(detail.functionName, getKnownAdvertisedToolNames(enabledTools));
     if (isMeta) {
-      const discoveryOn = state?.autoDiscovery === true && enabledTools.length > 0;
-      if (!discoveryOn) {
+      if (enabledTools.length === 0) {
         this.markContextCancelled(detail);
         return false;
       }
@@ -1932,12 +1960,14 @@ export class AutomationService {
       const automationState = await this.getAutomationState();
       if (automationState) {
         const enabledTools = await storeRefs.getEnabledTools?.();
+        const availableTools = await storeRefs.getAvailableToolNames?.();
         const windowState = {
           ...automationState,
           enabledTools: enabledTools ? Array.from(enabledTools) : [],
         };
         (window as any).__mcpAutomationState = windowState;
         if (enabledTools) (window as any).__mcpToolEnablement = Array.from(enabledTools);
+        if (availableTools) (window as any).__mcpAvailableToolNames = Array.from(availableTools);
         logger.debug('[AutomationService] Exposed automation state to window:', windowState);
       }
     } catch (error) {

@@ -10,6 +10,12 @@
 
 User-facing release history for **MCP SuperAssistant G**.
 
+### v0.2.4 (2026-12-01)
+
+- **Clearer cards on dark backgrounds.** Function-call, result, and system-prompt cards now follow the actual background lightness of their container instead of guessing from page-wide classes, fixing low-contrast text on dark surfaces such as Gemini custom themes.
+- **More reliable meta-tool handling, manual Run, and Disable All.** Prefixed meta-tool calls (such as `webcodex.tool_lookup`) now work reliably; clicking **Run** manually while auto-execute is queued cancels the pending timer so it never runs twice; disabling all tools also blocks meta-tool auto-execution and auto-delivery.
+- **Safer WebCodex and RTK prompts.** Both initial instructions and mid-chat reminders now prefer `run_script` for longer or quote-heavy scripts, distinguish Bash vs. Windows default PowerShell multiline syntax for `run_shell`, keep same-call edit verification, and avoid wrapping slow builds like `pnpm build` in RTK.
+
 ### v0.2.3 (2026-11-30)
 
 - **Reliable multi-tool batching without premature auto-submit.** Fixed multi-call turns submitting after the first result and stranding slower sibling results in the composer; auto-submit now waits across model generation, auto-execute scheduling delays, chip expansion, and long-running (>60s) active tools before sending a single combined reply whose **Tool result** card expands to show every output in order.

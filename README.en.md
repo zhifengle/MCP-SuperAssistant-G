@@ -32,11 +32,11 @@ This project supports and acknowledges the LINUX DO community. Thank you for giv
 
 ## Changelog
 
-### v0.2.3 (2026-11-30)
+### v0.2.4 (2026-12-01)
 
-- **Reliable multi-tool batching without premature auto-submit.** Fixed multi-call turns submitting after the first result and stranding slower sibling results in the composer; auto-submit now waits across model generation, auto-execute scheduling delays, chip expansion, and long-running (>60s) active tools before sending a single combined reply whose **Tool result** card expands to show every output in order.
-- **Accurate session-switch cancellation vs. first-turn ID assignment.** Switching to another chat (including in-page `A → B → A` round trips and AI Studio Playground ↔ Apps transitions) while a tool is running or queued immediately cancels delivery and prunes stale result chips so results never leak across conversations, while preserving normal delivery when a new chat receives its formal ID or when you merely toggle the sidebar or open a row menu.
-- **End-to-end draft protection while results are pending.** Editing a draft in the composer—whether while waiting for `Stop` to clear, during the 300ms chip-flush settle window, or across first-turn formal ID assignment—immediately aborts automatic submission and holds the composer for manual send.
+- **Clearer cards on dark backgrounds.** Function-call, result, and system-prompt cards now follow the actual background lightness of their container instead of guessing from page-wide classes, fixing low-contrast text on dark surfaces such as Gemini custom themes.
+- **More reliable meta-tool handling, manual Run, and Disable All.** Prefixed meta-tool calls (such as `webcodex.tool_lookup`) now work reliably; clicking **Run** manually while auto-execute is queued cancels the pending timer so it never runs twice; disabling all tools also blocks meta-tool auto-execution and auto-delivery.
+- **Safer WebCodex and RTK prompts.** Both initial instructions and mid-chat reminders now prefer `run_script` for longer or quote-heavy scripts, distinguish Bash vs. Windows default PowerShell multiline syntax for `run_shell`, keep same-call edit verification, and avoid wrapping slow builds like `pnpm build` in RTK.
 
 > For earlier releases, see the [full changelog (CHANGELOG.en.md)](CHANGELOG.en.md).
 

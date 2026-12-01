@@ -7,6 +7,7 @@ import {
   extractFunctionParameters,
 } from './components';
 import { applyThemeClass } from '../utils/themeDetector';
+import { getKnownAdvertisedToolNames, isLocalMetaTool } from '../utils/metaToolNames';
 import { getPreviousExecution, getPreviousExecutionLegacy, generateContentSignature } from '../mcpexecute/storage';
 import {
   extractJSONFunctionInfo,
@@ -90,6 +91,7 @@ const CACHE_TTL = 1000; // 1 second cache TTL
 // ponytail: enqueue order = card completion order = call_id order within a block; DOM order across blocks.
 let execChain: Promise<void> = Promise.resolve();
 const scheduledAutoExecBlocks = new Set<string>();
+const scheduledAutoExecTimers = new Map<string, { timeoutKey: string; invocationId?: string | null }>();
 const syncAutoExecScheduledCount = (): void => {
   if (typeof window !== 'undefined') {
     (window as any).__mcpAutoExecScheduled = scheduledAutoExecBlocks.size;
@@ -100,13 +102,30 @@ const markAutoExecScheduled = (blockId: string): void => {
   syncAutoExecScheduledCount();
 };
 const clearAutoExecScheduled = (blockId: string): void => {
+  scheduledAutoExecTimers.delete(blockId);
   if (scheduledAutoExecBlocks.delete(blockId)) {
     syncAutoExecScheduledCount();
   }
 };
+const cancelScheduledAutoExecution = (blockId: string): void => {
+  const entry = scheduledAutoExecTimers.get(blockId);
+  if (entry) {
+    PerformanceUtils.cleanupTimeout(entry.timeoutKey);
+    releaseAistudioAutomaticInvocation(entry.invocationId);
+    scheduledAutoExecTimers.delete(blockId);
+  }
+  executionTracker.cleanupBlock(blockId);
+};
 if (typeof window !== 'undefined') {
   (window as any).__mcpExecPending = 0;
   (window as any).__mcpAutoExecScheduled = 0;
+}
+if (typeof document !== 'undefined' && !(document as any).__mcpCancelAutoExecListenerBound) {
+  (document as any).__mcpCancelAutoExecListenerBound = true;
+  document.addEventListener('mcp:cancel-auto-execute', (event: Event) => {
+    const blockId = (event as CustomEvent<{ blockId?: string }>).detail?.blockId;
+    if (blockId) cancelScheduledAutoExecution(blockId);
+  });
 }
 
 // Resolve once a card finishes executing (success or error class set by
@@ -229,8 +248,16 @@ function getAutomationState() {
   };
 }
 
-const isMetaTool = (functionName: string): boolean =>
-  functionName === 'get_tool_schema' || functionName === 'tool_lookup';
+const isMetaTool = (functionName: string): boolean => {
+  const enabled = typeof window !== 'undefined' ? ((window as any).__mcpToolEnablement as string[] | undefined) : undefined;
+  return isLocalMetaTool(functionName, getKnownAdvertisedToolNames(enabled));
+};
+
+const isDiscoveryBlockedByDisableAll = (functionName: string): boolean => {
+  if (!isMetaTool(functionName)) return false;
+  const enabled = typeof window !== 'undefined' ? ((window as any).__mcpToolEnablement as string[] | undefined) : undefined;
+  return Array.isArray(enabled) && enabled.length === 0;
+};
 
 const isExtensionContextAlive = (): boolean => {
   try {
@@ -251,10 +278,12 @@ const isExtensionContextAlive = (): boolean => {
  */
 const canAutoExecuteNow = (block: HTMLElement | null, details: { functionName: string; provenance?: AistudioProvenance | null }): boolean => {
   if (!isExtensionContextAlive()) return false;
+  if (block?.getAttribute('data-mcp-manual-executed') === '1') return false;
   const automationState = getAutomationState();
   const settingOn = automationState.autoExecute || (isMetaTool(details.functionName) && automationState.autoDiscovery);
   if (!settingOn) return false;
   if (block && !block.isConnected) return false;
+  if (isDiscoveryBlockedByDisableAll(details.functionName)) return false;
 
   if (isGeminiHost()) return canGeminiAutoExecute(block);
   if (isAistudioAppsHost()) return canAistudioAppsAutoExecute(block, details.functionName);
@@ -1250,10 +1279,13 @@ const AutoExecutionUtils = {
 
       logger.debug(`Using delay of ${autoExecuteDelay}ms for block ${blockId}`);
 
+      const timeoutKey = `auto-exec-${blockId}-${attempts}`;
       markAutoExecScheduled(blockId);
+      scheduledAutoExecTimers.set(blockId, { timeoutKey, invocationId: functionDetails.invocationId });
       PerformanceUtils.setManagedTimeout(
-        `auto-exec-${blockId}-${attempts}`,
+        timeoutKey,
         () => {
+          scheduledAutoExecTimers.delete(blockId);
           try {
           let currentBlock = document.querySelector<HTMLDivElement>(`.function-block[data-block-id="${blockId}"]`);
 
@@ -1460,7 +1492,6 @@ const renderCard = (
   if (isNewRender) {
     blockDiv.className = 'function-block';
     blockDiv.setAttribute('data-block-id', cardId);
-    applyThemeClass(blockDiv, block.parentElement ?? block);
     renderedFunctionBlocks.set(cardId, blockDiv);
     blockDiv.classList.remove('expanded', 'auto-expanded');
   }
@@ -1602,6 +1633,7 @@ const renderCard = (
   if (isNewRender) {
     if (block.parentNode) {
       // insertBefore(card, block) in segment order stacks card0..cardN above the hidden pre.
+      applyThemeClass(blockDiv, block.parentElement);
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
       block.style.display = 'none';
@@ -1648,7 +1680,11 @@ const renderCard = (
           ? executionTracker.isFunctionExecuted(callId, contentSignature, functionName)
           : false;
       if (contentSignature && !alreadyExec) {
-        if (isInUserMessage(block) || (autoExecuteEnabled !== true && !(isMeta && autoDiscovery))) {
+        if (
+          isInUserMessage(block) ||
+          (autoExecuteEnabled !== true && !(isMeta && autoDiscovery)) ||
+          isDiscoveryBlockedByDisableAll(functionName)
+        ) {
           return;
         }
         // AI Studio: only a model turn positively tied to this submission may auto-run. Historical
@@ -1851,7 +1887,6 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
   if (isNewRender) {
     blockDiv.className = 'function-block';
     blockDiv.setAttribute('data-block-id', blockId);
-    applyThemeClass(blockDiv, block.parentElement ?? block);
     renderedFunctionBlocks.set(blockId, blockDiv);
     
     // Ensure blocks start collapsed by default
@@ -2035,6 +2070,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
   // Replace original element on new render
   if (isNewRender) {
     if (block.parentNode) {
+      applyThemeClass(blockDiv, block.parentElement);
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
       block.style.display = 'none';
@@ -2093,7 +2129,11 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
           ? executionTracker.isFunctionExecuted(callId, contentSignature, functionName)
           : false;
       if (contentSignature && !alreadyExec) {
-        if (isInUserMessage(block) || (autoExecuteEnabled !== true && !(isMeta && autoDiscovery))) {
+        if (
+          isInUserMessage(block) ||
+          (autoExecuteEnabled !== true && !(isMeta && autoDiscovery)) ||
+          isDiscoveryBlockedByDisableAll(functionName)
+        ) {
           logger.debug(`Auto-execution disabled by user settings for block ${blockId} (${functionName})`);
           return true;
         }

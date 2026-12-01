@@ -6,7 +6,7 @@ import { isCancelledToolError, isTimeoutToolError, type ServerConfig, type Conne
 import { logMessage } from '../utils/helpers';
 import { pluginRegistry } from '../plugins';
 import { TOOL_TIMEOUT_DEFAULTS } from '@extension/shared';
-import { buildUnknownToolError, META_TOOLS, runMetaTool } from './metaTools';
+import { buildUnknownToolError, resolveMetaToolName, runMetaTool } from './metaTools';
 
 // Wording that marks a tool error as an argument/validation failure worth
 // answering with the expected schema ("requires"/"must be one of" are the
@@ -427,14 +427,21 @@ class McpClient {
       }
     }
 
-    if (META_TOOLS.has(toolName)) {
-      logMessage(`[McpClient] Handling meta-tool locally: ${toolName}`);
+    // Meta-tools (get_tool_schema / tool_lookup) resolve entirely client-side
+    // from the tool store — no MCP server needed. Intercept BEFORE the
+    // connection guard and BEFORE contextBridge so they work offline and never
+    // reach the background/MCP proxy. Also normalize mistakenly prefixed names
+    // (e.g. `webcodex.get_tool_schema`) when not advertised as real server tools.
+    const { availableTools, enabledTools, isLoadingEnablement } = useToolStore.getState();
+    const resolvedMetaTool = resolveMetaToolName(toolName, availableTools);
+    if (resolvedMetaTool) {
+      logMessage(`[McpClient] Handling meta-tool locally: ${toolName} -> ${resolvedMetaTool}`);
       const metaExecId = useToolStore.getState().startToolExecution(toolName, args || {}, {
         id: options?.executionId,
         callId: options?.callId,
       });
       try {
-        const metaResult = runMetaTool(toolName, args || {});
+        const metaResult = runMetaTool(resolvedMetaTool, args || {});
         useToolStore.getState().completeToolExecution(metaExecId, metaResult, 'succeeded');
         return metaResult;
       } catch (err) {
@@ -453,7 +460,8 @@ class McpClient {
       throw new Error(msg);
     }
 
-    const { availableTools, enabledTools, isLoadingEnablement } = useToolStore.getState();
+    // Fast-fail hallucinated tool names locally (~1ms) before hitting the proxy
+    // so auto-execute loops self-correct immediately instead of waiting through retries.
     const unknownToolError = buildUnknownToolError(toolName, availableTools, enabledTools, isLoadingEnablement);
     if (unknownToolError) {
       logMessage(`[McpClient] Intercepted unknown tool locally: ${toolName}`);

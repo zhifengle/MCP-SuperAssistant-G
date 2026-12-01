@@ -53,6 +53,17 @@ After changing the toggle, re-run the generator and restart the proxy; the runni
 
 Detailed implementation-level notes for each release and fix. User-facing summaries live in [README.en.md](README.en.md) and [CHANGELOG.en.md](CHANGELOG.en.md).
 
+### v0.2.4 (2026-12-01)
+
+- **Effective-surface theme detection for call, result, and system cards:**
+  - `pages/content/src/render_prescript/src/utils/themeDetector.ts`, `pages/content/src/render_prescript/src/renderer/functionBlock.ts`, and `functionResult.ts`: updated `applyThemeClass(element, hostReference)` to inspect the effective background luminance of the target container and its ancestors, applying `theme-dark` / `theme-light` right before insertion for function-call cards, function-result cards, and `system-message-container` blocks so dark host containers never render low-contrast cards.
+- **Prefixed meta-tool normalization, manual-Run preemption & Disable All gating:**
+  - `pages/content/src/render_prescript/src/utils/metaToolNames.ts`, `pages/content/src/core/metaTools.ts`, `pages/content/src/core/mcp-client.ts`, `pages/content/src/services/automation.service.ts`, `pages/content/src/render_prescript/src/provenance/aistudioTurnGate.ts`, and `aistudioAppsTurnGate.ts`: added `resolveMetaToolName()` and `isLocalMetaTool()` to resolve mistakenly namespaced meta-tools (e.g. `webcodex.tool_lookup`) locally without hijacking genuinely advertised server tools; exposed `__mcpAvailableToolNames`, blocked meta-tool auto-execution and auto-delivery when `enabledTools.size === 0` (Disable All), and allowed meta-tools to auto-execute whenever `autoExecute` is enabled even if `autoDiscovery` is off.
+  - `pages/content/src/render_prescript/src/renderer/components.ts`, `functionBlock.ts`, and `aistudioTurnGate.ts`: manual Run clicks now stamp `data-mcp-manual-executed="1"`, dispatch `mcp:cancel-auto-execute` to clear pending `scheduledAutoExecTimers`, and claim `autoClaims` via `registerAistudioInvocation(..., 'manual')` so queued auto-execute timers or AI Studio DOM remounts cannot execute the same call twice.
+- **WebCodex / RTK prompt hardening (including review fixes) & regression tests:**
+  - `pages/content/src/components/sidebar/Instructions/webcodexInstructions.ts`, `instructionGeneratorCompact.ts`, `rtkInstructions.ts`, and `website_specific_instruction/gemini.ts`: aligned Full, Compact, and Reminder prompts to prefer `run_script` for large or nested-quote read/parse/edit scripts; require explicit `shell: "bash"` with `<<'EOF'` in `run_shell` and omit `shell` with a multiline PowerShell here-string piped to `python -` on default PowerShell hosts (removing the invalid single-line example); restored same-call read-back verification after edits; updated `rtkInstructions.ts` not to wrap slow multi-package builds (like `pnpm build`) in `rtk` / `rtk err`.
+  - `pages/content/src/core/metaTools.test.ts`, `instructionGeneratorCompact.test.ts`, `scripts/dom-tests/gemini.test.ts`, and `scripts/dom-tests/aistudio.test.ts`: added unit and headless Chrome DOM regression coverage for prefixed meta-tools, prompt combinations, dark-surface contrast, manual-Run preemption, and Disable All gating.
+
 ### v0.2.3 (2026-11-30)
 
 - **Multi-call batch coalescing, preemptible serialized auto-submit & multi-result rendering:**
