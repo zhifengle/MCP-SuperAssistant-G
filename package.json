@@ -25,6 +25,8 @@
     "base-build:firefox": "pnpm clean:bundle:firefox && turbo build",
     "build": "pnpm set-global-env && pnpm base-build",
     "build:firefox": "pnpm set-global-env CLI_CEB_FIREFOX=true && pnpm base-build:firefox",
+    "sign:firefox": "node --env-file-if-exists=.env scripts/sign-firefox.mjs",
+    "release:firefox": "pnpm build:firefox && pnpm sign:firefox",
     "base-dev": "pnpm clean:bundle:chrome && turbo ready && turbo watch dev --concurrency 20",
     "base-dev:firefox": "pnpm clean:bundle:firefox && turbo ready && turbo watch dev --concurrency 20",
     "dev": "pnpm set-global-env CLI_CEB_DEV=true && pnpm base-dev",
