@@ -7,7 +7,6 @@ import {
   forceReconnectToMcpServer,
   checkMcpServerConnection,
   onMcpConnectionStatusChange,
-  getMcpDiagnostics,
   callToolWithBackwardsCompatibility,
   getPrimitivesWithBackwardsCompatibility,
   resetMcpConnectionState,
@@ -17,10 +16,6 @@ import {
   type TransportType,
   type ConnectionRequest
 } from '../mcpclient/index';
-import { telemetry, TELEMETRY_ALARM, HEARTBEAT_EVERY_MINUTES } from '../../utils/telemetry';
-import { failReason, msBucket, proxyVersion, serverCount } from '../../utils/telemetry-core';
-import type { DropCause } from '../../utils/telemetry-core';
-import { telemetryStorage } from '@extension/storage';
 import { getBrowserTools, executeBrowserTool, listTabsRaw, readTabRaw } from './browser-tools';
 import { browserBridgeStorage } from '@extension/storage';
 import { initCaptureFlow, handleContentReady } from './browser-tools/capture';
@@ -66,9 +61,6 @@ let connectionType: ConnectionType = DEFAULT_CONNECTION_TYPE;
 let isConnected: boolean = false;
 let connectionCount: number = 0;
 let isInitialized: boolean = false;
-let mcpToolCount = 0;
-let markConnectionChecked!: () => void;
-const connectionChecked = new Promise<void>(resolve => (markConnectionChecked = resolve));
 
 /**
  * Initialize server URL from Chrome storage
@@ -143,28 +135,7 @@ function getConnectionStatus(): boolean {
  * Update connection status
  * Replaces mcpInterface.updateConnectionStatus()
  */
-// Connection-health telemetry (in memory; a restarted worker simply records a fresh connect).
-let connectedAt = 0;
-let pendingConnectReport = false; // sent with the tool list, once it is known
-let nextDropCause: DropCause | undefined;
-let lastProxyVersion = 'unknown';
-
 function updateConnectionStatus(status: boolean): void {
-  if (status && !isConnected) {
-    void telemetry.connected(connectionType);
-    connectedAt = Date.now();
-    pendingConnectReport = true;
-  }
-  if (!status && isConnected) {
-    void telemetry.conn.dropped({
-      transport: connectionType,
-      proxyVersion: lastProxyVersion,
-      cause: nextDropCause ?? 'other',
-      connectedMs: Date.now() - connectedAt,
-      inFlight: getMcpDiagnostics().inFlight,
-    });
-  }
-  nextDropCause = undefined;
   isConnected = status;
   logger.debug('[Background] Connection status updated to:', status);
 }
@@ -334,8 +305,8 @@ async function initializeExtension() {
     }
   };
   
-  // Run the initial connection attempt immediately; the telemetry heartbeat waits for it
-  checkInitialConnectionStatus().finally(markConnectionChecked);
+  // Run the initial connection attempt immediately
+  void checkInitialConnectionStatus();
 }
 
 /**
@@ -387,7 +358,6 @@ async function tryConnectToServer(uri: string, type: ConnectionType = connection
     const errorCategory = categorizeToolError(error instanceof Error ? error : new Error(String(error)));
 
     logger.warn(`MCP server connection failed (${errorCategory.category}): ${error.message || String(error)}`);
-    void telemetry.conn.connectFailed({ transport: type, message: error?.message, attempt: connectionAttemptCount });
     logger.debug('Extension will continue to function with limited capabilities');
 
     // Only update connection status for actual connection errors
@@ -421,9 +391,8 @@ async function tryConnectToServer(uri: string, type: ConnectionType = connection
 }
 
 /** Applies a health result: on a change, store it, tell the pages, and on a drop start reconnecting. */
-function applyStatus(ok: boolean, cause?: DropCause): void {
+function applyStatus(ok: boolean): void {
   if (ok === getConnectionStatus()) return;
-  if (!ok) nextDropCause = cause;
   logger.debug(`Connection status changed: ${!ok} -> ${ok}`);
   updateConnectionStatus(ok);
   broadcastConnectionStatusToContentScripts(ok);
@@ -438,7 +407,7 @@ function applyStatus(ok: boolean, cause?: DropCause): void {
 onMcpConnectionStatusChange(event => {
   if (!event.dropped) return;
   logger.debug('[Background] Connection dropped:', event.detail);
-  applyStatus(false, /websocket/i.test(event.detail ?? '') ? 'socket_closed' : 'call_lost');
+  applyStatus(false);
 });
 
 // One health check at a time; everyone asking while it runs shares it.
@@ -449,7 +418,7 @@ function checkHealth(): Promise<boolean> {
     .then(ok => {
       lastHealthCheckAt = Date.now();
       // also covers a check that finishes after the caller stopped waiting
-      applyStatus(ok, getMcpDiagnostics().lastHealthFailure === 'timeout' ? 'health_timeout' : 'health_unreachable');
+      applyStatus(ok);
       return ok;
     })
     .finally(() => {
@@ -525,22 +494,18 @@ setInterval(() => {
 // --- Error Handling ---
 // Listen for unhandled errors in the service worker
 // Note: This may not catch all async errors perfectly depending on how they propagate
-// Telemetry gets a code only, never the message or stack.
 self.addEventListener('unhandledrejection', event => {
   logger.error('Unhandled rejection in service worker:', event.reason);
-  void telemetry.error('sw_unhandled');
 });
 
 self.addEventListener('error', event => {
   logger.error('Uncaught error in service worker:', event.error);
-  void telemetry.error('sw_unhandled');
 });
 
 // --- Lifecycle Events ---
 
 chrome.runtime.onInstalled.addListener(async details => {
   logger.debug('Extension installed or updated:', details.reason);
-  void telemetry.installed(details.reason, details.previousVersion);
 
   const currentVersion = chrome.runtime.getManifest().version;
   const installDate = new Date().toISOString();
@@ -611,24 +576,8 @@ initializeExtension()
   .catch(error => {
     logger.error('Error during extension initialization:', error);
     logger.debug('Extension will continue running with limited functionality');
-    markConnectionChecked();
   });
 
-// --- Telemetry: daily heartbeat + rollup, once the initial connection check has settled ---
-const telemetryTick = () =>
-  connectionChecked.then(() => telemetry.tick({ connected: isConnected, transport: connectionType, tools: mcpToolCount }));
-void telemetryTick();
-void telemetry.setUninstallUrl();
-telemetryStorage.subscribe(() => void telemetry.setUninstallUrl());
-chrome.alarms.get(TELEMETRY_ALARM).then(a => {
-  // Re-creating on every worker start would reset the period, so only create it once.
-  if (!a) void chrome.alarms.create(TELEMETRY_ALARM, { periodInMinutes: HEARTBEAT_EVERY_MINUTES });
-});
-chrome.alarms.onAlarm.addListener(a => {
-  if (a.name === TELEMETRY_ALARM) void telemetryTick();
-void telemetry.setUninstallUrl();
-telemetryStorage.subscribe(() => void telemetry.setUninstallUrl());
-});
 
 logger.debug('Background script loaded');
 logger.debug("Edit 'chrome-extension/src/background/index.ts' and save to reload.");
@@ -699,7 +648,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const { tabId, maxChars } = message.payload ?? {};
     readTabRaw(Number(tabId), { maxChars })
       .then(r => {
-        if (r.ok) void telemetry.record('tab_attach', sender.url ?? sender.tab?.url);
         sendResponse(
           r.ok
             ? { success: true, title: r.title, url: r.url, content: r.content, truncated: r.truncated }
@@ -712,27 +660,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // Content scripts can't call chrome.permissions.request, so open a small extension window
   // centered over the sender's window; one click there brings up Chrome's own prompt.
-  // Firefox only: usage statistics need the browser's data consent, which updaters were never asked for.
-  if (message.type === 'telemetry:consent-needed') {
-    (async () => {
-      const perms = (await chrome.permissions.getAll()) as { data_collection?: string[] };
-      const { consentPromptDismissed } = await chrome.storage.local.get('consentPromptDismissed');
-      const needed =
-        !!perms.data_collection &&
-        !perms.data_collection.includes('technicalAndInteraction') &&
-        (await telemetryStorage.get()).enabled &&
-        !consentPromptDismissed;
-      sendResponse({ needed });
-    })().catch(() => sendResponse({ needed: false }));
-    return true;
-  }
-  if (message.type === 'telemetry:consent-dismiss') {
-    void chrome.storage.local.set({ consentPromptDismissed: true });
-    return false;
-  }
-
-  if (message.type === 'browser-bridge:request-access' || message.type === 'telemetry:request-consent') {
-    const page = message.type === 'telemetry:request-consent' ? '#consent' : '#grant';
+  if (message.type === 'browser-bridge:request-access') {
+    const page = '#grant';
     (async () => {
       // Re-clicking "Allow access" focuses the open window instead of stacking another.
       if (grantWindowId !== undefined) {
@@ -759,21 +688,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
       grantWindowId = win?.id;
     })().catch(e => logger.warn('[Background] Could not open access window:', e));
-    return false;
-  }
-
-  // Usage statistics from content scripts: only these features; the site comes from the sender URL.
-  if (message.type === 'telemetry') {
-    const where = sender.url ?? sender.tab?.url;
-    if (sender.tab && ['auto_execute', 'chip', 'sidebar'].includes(message.feature)) {
-      void telemetry.record(message.feature, where);
-    } else if (sender.tab && message.feature === 'instructions') {
-      void telemetry.instructions(where);
-    } else if (sender.tab && message.feature === 'card') {
-      void telemetry.card(where);
-    } else if (sender.tab && message.feature === 'setup_copy') {
-      void telemetry.setupCopied(where);
-    }
     return false;
   }
 
@@ -830,9 +744,7 @@ async function handleMcpMessage(
 
         // Virtual browser tools execute locally in the background, not over MCP.
         const isBrowserTool = toolName.startsWith('browser_');
-        const where = sender.url ?? sender.tab?.url;
-        const callStart = Date.now();
-        const callCtx = () => ({ transport: connectionType, proxy_version: lastProxyVersion, duration: msBucket(Date.now() - callStart) });
+
         try {
           if (isBrowserTool) {
             logger.debug(`Executing local browser tool: ${toolName}`);
@@ -843,19 +755,9 @@ async function handleMcpMessage(
           }
           logger.debug(`Tool call completed: ${toolName}`);
         } catch (error) {
-          const reason = failReason(error instanceof Error ? error.message : String(error));
-          if (!isBrowserTool) void telemetry.conn.toolCall({ ok: false, reason, ms: Date.now() - callStart });
-          void telemetry
-            .toolRun(isBrowserTool, false, where)
-            .then(() => telemetry.error('tool_failed', where, reason, isBrowserTool ? {} : callCtx()));
+
           throw error;
         }
-        const toolOk = result?.isError !== true;
-        if (!isBrowserTool)
-          void telemetry.conn.toolCall({ ok: toolOk, reason: toolOk ? undefined : 'tool_error', ms: Date.now() - callStart });
-        void telemetry
-          .toolRun(isBrowserTool, toolOk, where)
-          .then(() => (toolOk ? undefined : telemetry.error('tool_failed', where, 'tool_error', isBrowserTool ? {} : callCtx())));
         break;
       }
 
@@ -899,7 +801,6 @@ async function handleMcpMessage(
 
       case 'mcp:force-reconnect': {
         logger.debug('[Background] Force reconnect requested via context bridge');
-        void telemetry.conn.manualReconnect();
         
         try {
           // Broadcast reconnection started status
@@ -923,7 +824,6 @@ async function handleMcpMessage(
           // Update connection status
           const isConnected = await checkMcpServerConnection();
           updateConnectionStatus(isConnected);
-          pendingConnectReport ||= isConnected; // report the (possibly new) proxy version and tool count
 
           // Broadcast the new status to all content scripts
           broadcastConnectionStatusToContentScripts(isConnected);
@@ -947,11 +847,6 @@ async function handleMcpMessage(
           result = { isConnected, message: 'Reconnection completed' };
         } catch (error) {
           logger.error('[Background] Force reconnect failed:', error);
-          void telemetry.conn.connectFailed({
-            transport: connectionType,
-            message: error instanceof Error ? error.message : String(error),
-            attempt: 1,
-          });
           
           // Update connection status
           const isConnected = await checkMcpServerConnection();
@@ -1009,11 +904,9 @@ async function handleMcpMessage(
         const reconnectPromise = (async () => {
           try {
             logger.debug('[Background] Starting async reconnection after config update...');
-            void telemetry.conn.manualReconnect();
             await forceReconnectToMcpServer(config.uri, newType);
             const isConnected = await checkMcpServerConnection();
             updateConnectionStatus(isConnected);
-            pendingConnectReport ||= isConnected;
             broadcastConnectionStatusToContentScripts(isConnected);
             logger.debug(`Async reconnection completed, connected: ${isConnected}`);
             
@@ -1030,11 +923,6 @@ async function handleMcpMessage(
             }
           } catch (error) {
             logger.warn('[Background] Async reconnect after config update failed:', error);
-            void telemetry.conn.connectFailed({
-              transport: newType,
-              message: error instanceof Error ? error.message : String(error),
-              attempt: 1,
-            });
             const isConnected = await checkMcpServerConnection();
             updateConnectionStatus(isConnected);
             const errorMessage = error instanceof Error ? error.message : String(error);
@@ -1163,19 +1051,6 @@ function broadcastConnectionStatusToContentScripts(isConnected: boolean, error?:
  * @param tools - Array of available MCP tools
  */
 async function broadcastToolsUpdateToContentScripts(mcpTools: any[]) {
-  mcpToolCount = mcpTools.length;
-  if (isConnected) void telemetry.toolsListed(connectionType, mcpTools.length);
-  if (isConnected && pendingConnectReport) {
-    pendingConnectReport = false;
-    const d = getMcpDiagnostics();
-    lastProxyVersion = proxyVersion(d.serverName, d.serverVersion);
-    void telemetry.conn.connected({
-      transport: connectionType,
-      proxyVersion: lastProxyVersion,
-      tools: mcpTools.length,
-      servers: serverCount(mcpTools.map(t => String(t?.name ?? ''))),
-    });
-  }
   // Always fold in the virtual browser tools (gated internally on settings).
   const browserTools = await getBrowserTools();
   const tools = [...mcpTools, ...browserTools];

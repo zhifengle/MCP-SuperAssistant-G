@@ -4,11 +4,10 @@ import {
   AI_PLATFORMS,
   BROWSER_BRIDGE_DEFAULTS,
   browserBridgeStorage,
-  telemetryStorage,
   type BrowserBridgeSettings,
 } from '@extension/storage';
 import { buttonClass, Card, Field, inputClass, primaryButtonClass, RadioGroup, SavedTag, Toggle } from '@src/ui';
-import { removeFullAccess, requestDataConsent, requestFullAccess, useDataConsent, useFullAccess } from '@src/access';
+import { removeFullAccess, requestFullAccess, useFullAccess } from '@src/access';
 import { getConnectionStatus, getServerConfig, updateServerConfig, type ConnectionType } from '@src/mcp';
 
 const caution = 'text-xs leading-relaxed text-amber-600 dark:text-amber-500';
@@ -55,7 +54,6 @@ const StatusDot = ({ state }: { state: boolean | null }) => (
 const OptionsInner = () => {
   const { t, preference, setLanguage } = useI18n();
   const settings = useStorage(browserBridgeStorage);
-  const telemetrySettings = useStorage(telemetryStorage);
   const { saved, flash } = useSavedFlash();
 
   const update = useCallback(
@@ -70,7 +68,6 @@ const OptionsInner = () => {
 
   /* --- Browser access (<all_urls>) --- */
   const hasAccess = useFullAccess();
-  const dataConsent = useDataConsent();
   const [accessNote, setAccessNote] = useState('');
 
   const allowAccess = async () => {
@@ -378,28 +375,6 @@ const OptionsInner = () => {
           </details>
         </Card>
 
-        {/* 4. Usage statistics (opt-out) */}
-        <Card title={t('options.telemetryTitle')} description={t('options.telemetryDesc')}>
-          <ToggleRow
-            label={t('options.shareStatsLabel')}
-            hint={t('options.shareStatsHint')}
-            checked={telemetrySettings.enabled}
-            onChange={v => {
-              void telemetryStorage.set({ enabled: v });
-              flash();
-            }}
-          />
-          {dataConsent === false && telemetrySettings.enabled ? (
-            <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-neutral-200 p-3 text-sm dark:border-neutral-800">
-              <span className="text-neutral-600 dark:text-neutral-300">
-                {t('options.firefoxStatsNeedPermission')}
-              </span>
-              <button type="button" className={primaryButtonClass} onClick={() => void requestDataConsent()}>
-                {t('common.allow')}
-              </button>
-            </div>
-          ) : null}
-        </Card>
       </div>
     </div>
   );

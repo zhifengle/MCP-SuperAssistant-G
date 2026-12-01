@@ -16,7 +16,6 @@ import {
 } from '../parser/jsonFunctionParser';
 import { createLogger } from '@extension/shared/lib/logger';
 import { setI18nAttr } from '@extension/shared';
-import { telemetry } from '../../../utils/telemetry';
 import {
   claimAistudioAutomaticInvocation,
   getAistudioProvenance,
@@ -1277,7 +1276,6 @@ const AutoExecutionUtils = {
                     logger.debug(`Auto-execute: eligibility changed in queue for block ${blockId}; skipping click`);
                     return;
                   }
-                  telemetry('auto_execute');
                   const queuedButton = blockToSettle.querySelector<HTMLButtonElement>('.execute-button');
                   if (functionDetails.invocationId && queuedButton) {
                     queuedButton.setAttribute('data-mcp-invocation-id', functionDetails.invocationId);
@@ -1534,7 +1532,6 @@ const renderCard = (
       // insertBefore(card, block) in segment order stacks card0..cardN above the hidden pre.
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
-      telemetry('card');
       block.style.display = 'none';
     } else {
       return;
@@ -1968,7 +1965,6 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
     if (block.parentNode) {
       block.parentNode.insertBefore(blockDiv, block);
       blockDiv._mcpSource = block;
-      telemetry('card');
       block.style.display = 'none';
     } else {
       if (CONFIG.debug) logger.warn('Function call block has no parent element, cannot insert rendered block');

@@ -102,14 +102,6 @@ export const en = {
   'sidebar.tabSettings': 'Settings',
   'sidebar.toolsCountTooltip': '{enabled} of {total} tools enabled',
 
-  'consent.bannerText': 'Help improve MCP SuperAssistant by sharing anonymous usage counts. No chats or page content.',
-  'consent.noThanks': 'No thanks',
-  'consent.allow': 'Allow',
-  'consent.pageTitle': 'Share anonymous usage statistics?',
-  'consent.granted': 'Thanks! You can change this any time in Settings.',
-  'consent.body':
-    'Counts like how many people use each feature and site help us fix what breaks. We never collect chats, page content, URLs or tool details. Firefox will ask you to confirm.',
-
   'server.connected': 'Connected',
   'server.reconnecting': 'Reconnecting',
   'server.reconnectingEllipsis': 'Reconnecting…',
@@ -318,13 +310,6 @@ export const en = {
   'options.sendRightAwayHint': 'Submits the message as soon as it is inserted.',
   'options.messageTemplateSummary': 'Message template',
   'options.placeholdersLabel': 'Placeholders:',
-  'options.telemetryTitle': 'Usage statistics',
-  'options.telemetryDesc': 'Anonymous counts that show which features and sites are used.',
-  'options.shareStatsLabel': 'Share anonymous usage statistics',
-  'options.shareStatsHint':
-    'Sends a random install id, the extension version, your browser and OS, which supported AI sites you used and how many times each feature ran. Never sends chat content, page content, URLs, tool names or arguments.',
-  'options.firefoxStatsNeedPermission':
-    'Firefox has not been given permission to share these statistics, so nothing is sent.',
 
   'grant.title': 'Allow browser access',
   'grant.allowed': 'Access allowed. You can close this window.',
