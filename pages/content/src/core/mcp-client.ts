@@ -2,10 +2,10 @@ import { contextBridge } from './context-bridge';
 import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
 import { eventBus } from '../events/event-bus';
-import { isCancelledToolError, isTimeoutToolError, type ServerConfig, type ConnectionStatus } from '../types/stores';
+import type { ServerConfig, ConnectionStatus } from '../types/stores';
 import { logMessage } from '../utils/helpers';
 import { pluginRegistry } from '../plugins';
-import { TOOL_TIMEOUT_DEFAULTS } from '@extension/shared';
+import { TOOL_TIMEOUT_DEFAULTS, classifyToolFailure } from '@extension/shared';
 import { buildUnknownToolError, resolveMetaToolName, runMetaTool } from './metaTools';
 
 // Wording that marks a tool error as an argument/validation failure worth
@@ -20,8 +20,6 @@ export interface CallToolCallOptions {
   timeoutMs?: number;
   maxTotalTimeoutMs?: number;
 }
-
-export { isCancelledToolError, isTimeoutToolError };
 
 /**
  * McpClient – Enhanced wrapper around ContextBridge for communicating with the
@@ -505,11 +503,7 @@ class McpClient {
       const errorMessage = error instanceof Error ? error.message : String(error);
       logMessage(`[McpClient] Tool call failed: ${toolName} - ${errorMessage}`);
 
-      const terminalStatus = isCancelledToolError(errorMessage)
-        ? 'cancelled'
-        : isTimeoutToolError(errorMessage)
-          ? 'timed_out'
-          : 'failed';
+      const terminalStatus = classifyToolFailure(errorMessage);
 
       useToolStore.getState().completeToolExecution(executionId, null, terminalStatus, errorMessage);
 
@@ -580,7 +574,7 @@ Expected input_schema for ${toolName}:
    * Check if an error message indicates a connection problem
    */
   private isConnectionError(errorMessage: string): boolean {
-    if (isCancelledToolError(errorMessage) || isTimeoutToolError(errorMessage)) {
+    if (classifyToolFailure(errorMessage) !== 'failed') {
       return false;
     }
     const connectionErrorPatterns = [

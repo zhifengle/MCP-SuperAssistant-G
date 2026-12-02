@@ -4,7 +4,7 @@ import { storeExecutedFunction, generateContentSignature } from '../mcpexecute/s
 import { checkAndDisplayFunctionHistory, createHistoryPanel, updateHistoryPanel } from './functionHistory';
 import { extractJSONParameters, stripLanguageTags, extractCleanContent } from '../parser/jsonFunctionParser';
 import { createLogger } from '@extension/shared/lib/logger';
-import { bindI18nDomSync, clearI18nText, formatToolErrorMessage, setI18nAttr, setI18nText, t } from '@extension/shared';
+import { bindI18nDomSync, classifyToolFailure, clearI18nText, formatToolErrorMessage, setI18nAttr, setI18nText, t } from '@extension/shared';
 import {
   claimAistudioAutomaticInvocation,
   createAistudioInvocationId,
@@ -25,7 +25,7 @@ import {
 } from '../provenance/geminiTurnGate';
 import { canAistudioAppsAutoExecute, isAistudioAppsHost } from '../provenance/aistudioAppsTurnGate';
 import { useToolStore } from '../../../stores/tool.store';
-import { isCancelledToolError, isTerminalExecutionStatus, isTimeoutToolError } from '../../../types/stores';
+import { isTerminalExecutionStatus } from '../../../types/stores';
 import { applyExecutionStatusClass, bindCardExecutionLifecycle } from './executionLifecycle';
 import { getCurrentConversationSessionId, isSameConversationContext } from '../provenance/conversationRoute';
 
@@ -674,17 +674,17 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
         const rawErrorMessage = toolError instanceof Error ? toolError.message : String(toolError);
         const storeExec = useToolStore.getState().getToolExecution(executionId);
         const isContextInvalid = isExtensionContextInvalidError(rawErrorMessage);
-        const isCancelled = storeExec?.status === 'cancelled' || isCancelledToolError(rawErrorMessage);
-        const isTimedOut = !isCancelled && (storeExec?.status === 'timed_out' || isTimeoutToolError(rawErrorMessage));
+        const failureStatus = classifyToolFailure(rawErrorMessage, storeExec?.status);
+        const isCancelled = failureStatus === 'cancelled';
 
         const errorMessage = formatToolErrorMessage(rawErrorMessage);
 
         const navigatedAway = hasNavigatedAway();
 
-        useToolStore.getState().completeToolExecution(executionId, null, isCancelled ? 'cancelled' : isTimedOut ? 'timed_out' : 'failed', errorMessage);
+        useToolStore.getState().completeToolExecution(executionId, null, failureStatus, errorMessage);
         if (isCurrentRun()) {
           resetButtonState();
-          setStatus(isCancelled ? 'cancelled' : isTimedOut ? 'timed_out' : 'error');
+          setStatus(failureStatus === 'failed' ? 'error' : failureStatus);
           displayResult(resultsPanel, loadingIndicator, false, errorMessage, performance.now() - t0, {
             provenance,
             invocationId,

@@ -16,6 +16,19 @@ export function isTimeoutToolError(message: string): boolean {
   return /mcp error -32001|request timed out|\btimed[_\s]?out\b|\btimeout after\b|\betimedout\b/i.test(message);
 }
 
+export type ToolFailureStatus = 'cancelled' | 'timed_out' | 'failed';
+
+/**
+ * Collapses a thrown tool error and the execution's store status into the single
+ * terminal status the card and store record. A cancelled/timed-out store status wins
+ * because the error text may have been formatted for display before reaching here.
+ */
+export function classifyToolFailure(rawErrorMessage: string, executionStatus?: string): ToolFailureStatus {
+  if (executionStatus === 'cancelled' || isCancelledToolError(rawErrorMessage)) return 'cancelled';
+  if (executionStatus === 'timed_out' || isTimeoutToolError(rawErrorMessage)) return 'timed_out';
+  return 'failed';
+}
+
 const STRUCTURED_TOOL_ERROR_PATTERN =
   /MCP error -?\d+|"jsonrpc"|Expected input_schema|invalid arguments|Unknown tool\b/i;
 

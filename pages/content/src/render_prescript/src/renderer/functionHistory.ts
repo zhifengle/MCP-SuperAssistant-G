@@ -22,9 +22,8 @@ import {
   registerAistudioInvocation,
 } from '../provenance/aistudioTurnGate';
 import { createLogger } from '@extension/shared/lib/logger';
-import { formatToolErrorMessage, setI18nAttr, setI18nText } from '@extension/shared';
+import { classifyToolFailure, formatToolErrorMessage, setI18nAttr, setI18nText } from '@extension/shared';
 import { useToolStore } from '../../../stores/tool.store';
-import { isCancelledToolError, isTimeoutToolError } from '../../../types/stores';
 import { applyExecutionStatusClass, bindCardExecutionLifecycle } from './executionLifecycle';
 
 // Add type declaration for global mcpClient access
@@ -294,17 +293,17 @@ export const updateHistoryPanel = (
         // Enhanced error handling for different error types
         const rawErrorMessage = toolError instanceof Error ? toolError.message : String(toolError);
         const storeExec = useToolStore.getState().getToolExecution(executionId);
-        const isCancelled = storeExec?.status === 'cancelled' || isCancelledToolError(rawErrorMessage);
-        const isTimedOut = !isCancelled && (storeExec?.status === 'timed_out' || isTimeoutToolError(rawErrorMessage));
+        const failureStatus = classifyToolFailure(rawErrorMessage, storeExec?.status);
+        const isCancelled = failureStatus === 'cancelled';
 
         const errorMessage = formatToolErrorMessage(rawErrorMessage);
 
         const navigatedAway = hasNavigatedAway();
 
-        useToolStore.getState().completeToolExecution(executionId, null, isCancelled ? 'cancelled' : isTimedOut ? 'timed_out' : 'failed', errorMessage);
+        useToolStore.getState().completeToolExecution(executionId, null, failureStatus, errorMessage);
         if (isCurrentRun()) {
           restoreReExecuteBtn();
-          applyExecutionStatusClass(fnBlock as HTMLElement | null, isCancelled ? 'cancelled' : isTimedOut ? 'timed_out' : 'failed');
+          applyExecutionStatusClass(fnBlock as HTMLElement | null, failureStatus);
           displayResult(resultsPanel, loadingIndicator, false, errorMessage, performance.now() - t0, {
             provenance,
             invocationId,

@@ -500,6 +500,10 @@ function parseCssColor(value: string): ParsedColor | null {
   return parseColorWithCanvas(normalized);
 }
 
+function rgbBrightness(r: number, g: number, b: number): number {
+  return (r * 299 + g * 587 + b * 114) / 1000;
+}
+
 // A background must cover most of its parent before it decides the local theme;
 // lighter overlays (hover tints, bubbles) are composited onto the underlying surface.
 const OPAQUE_ALPHA = 0.85;
@@ -544,7 +548,7 @@ function detectElementSurfaceTheme(element: HTMLElement | null): ThemeMode | nul
     b = layer.b * layer.a + b * (1 - layer.a);
   }
 
-  const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+  const brightness = rgbBrightness(r, g, b);
   return brightness < 120 ? 'dark' : 'light';
 }
 
@@ -554,46 +558,10 @@ function detectElementSurfaceTheme(element: HTMLElement | null): ThemeMode | nul
  * @returns Brightness value (0-255) or null if parsing fails
  */
 function getColorBrightness(colorValue: string): number | null {
-  if (!colorValue) return null;
-
-  const value = colorValue.trim();
-
-  // RGB/RGBA format
-  const rgbMatch = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
-  if (rgbMatch) {
-    const [_, r, g, b] = rgbMatch.map(Number);
-    return (r * 299 + g * 587 + b * 114) / 1000;
-  }
-
-  // Hex format
-  const hexMatch = value.match(/#([0-9a-f]{3,6})/i);
-  if (hexMatch) {
-    const hex = hexMatch[1];
-    let r, g, b;
-
-    if (hex.length === 3) {
-      r = parseInt(hex[0] + hex[0], 16);
-      g = parseInt(hex[1] + hex[1], 16);
-      b = parseInt(hex[2] + hex[2], 16);
-    } else {
-      r = parseInt(hex.substring(0, 2), 16);
-      g = parseInt(hex.substring(2, 4), 16);
-      b = parseInt(hex.substring(4, 6), 16);
-    }
-
-    if (!isNaN(r) && !isNaN(g) && !isNaN(b)) {
-      return (r * 299 + g * 587 + b * 114) / 1000;
-    }
-  }
-
-  // HSL format
-  const hslMatch = value.match(/hsla?\(\d+,\s*\d+%?,\s*(\d+)%?/i);
-  if (hslMatch) {
-    const lightness = parseInt(hslMatch[1], 10);
-    return (lightness / 100) * 255; // Convert percentage to 0-255 scale
-  }
-
-  return null;
+  if (!colorValue || colorValue.trim().toLowerCase() === 'transparent') return null;
+  const color = parseCssColor(colorValue);
+  if (!color) return null;
+  return rgbBrightness(color.r, color.g, color.b);
 }
 
 /**
@@ -605,7 +573,7 @@ function detectWebsiteSpecificTheme(): ThemeMode | null {
   const search = window.location.search.toLowerCase();
 
   if (hostname.includes('gemini.google.com')) {
-    return readGeminiNodeTheme(document.body, false) ?? readGeminiNodeTheme(document.documentElement, false);
+    return readGeminiPageTheme();
   }
 
   // GitHub
@@ -1398,23 +1366,21 @@ function readGeminiNodeTheme(el: Element | null, includeBg: boolean, ignoreInher
     }
   }
   if (includeBg) {
-    const bg = (style.backgroundColor || '').trim().toLowerCase();
-    if (bg && bg !== 'transparent') {
-      if (bg.startsWith('rgba(')) {
-        const parts = bg.slice(5, bg.indexOf(')')).split(',');
-        const alpha = parts.length >= 4 ? parseFloat(parts[3]) : 1;
-        if (!Number.isFinite(alpha) || alpha < 0.2) return null;
-      }
-      const b = getColorBrightness(bg);
-      if (b !== null) return b < 128 ? 'dark' : 'light';
+    const bg = parseCssColor(style.backgroundColor);
+    if (bg && bg.a >= 0.2) {
+      return rgbBrightness(bg.r, bg.g, bg.b) < 128 ? 'dark' : 'light';
     }
   }
   return null;
 }
 
+function readGeminiPageTheme(): ThemeMode | null {
+  return readGeminiNodeTheme(document.body, false) ?? readGeminiNodeTheme(document.documentElement, false);
+}
+
 function detectGeminiSurfaceTheme(contextElement: Element | null): ThemeMode | null {
   if (!contextElement || typeof window === 'undefined' || !window.location.hostname.toLowerCase().includes('gemini.google.com')) return null;
-  const pageTheme = readGeminiNodeTheme(document.body, false) ?? readGeminiNodeTheme(document.documentElement, false);
+  const pageTheme = readGeminiPageTheme();
   for (let node: Element | null = contextElement, d = 0; node && d < 12 && node !== document.body && node !== document.documentElement; d++, node = node.parentElement) {
     const local = readGeminiNodeTheme(node, true, pageTheme);
     if (local) return local;
