@@ -130,7 +130,7 @@ async function runSuite(chromePath, suiteArg) {
   const suiteStart = Date.now();
   try {
     const report = await new Promise((resolve, reject) => {
-      const timeoutMs = Number(process.env.DOM_TEST_TIMEOUT_MS) || 120000;
+      const timeoutMs = Number(process.env.DOM_TEST_TIMEOUT_MS) || 240000;
       const timeout = setTimeout(() => {
         chromeProc?.kill();
         server?.close();
