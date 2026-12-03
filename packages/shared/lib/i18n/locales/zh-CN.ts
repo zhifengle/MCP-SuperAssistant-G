@@ -320,6 +320,15 @@ export const zhCN: Record<MessageKey, string> = {
   'options.sendRightAwayHint': '内容插入输入框后自动提交发送。',
   'options.messageTemplateSummary': '消息模板',
   'options.placeholdersLabel': '可用占位符：',
+  'options.aboutTitle': '关于与开源声明',
+  'options.aboutDesc': '本构建及其所打包第三方依赖的许可证信息。',
+  'options.viewThirdPartyNotices': '第三方声明',
+  'options.viewGplLicense': 'GPL-3.0许可证',
+  'options.viewUpstreamLicense': '上游MIT声明',
+  'options.aboutLoading': '正在读取…',
+  'options.aboutLoadError': '无法读取{file}，请重试。',
+  'options.aboutNote':
+    'MCP SuperAssistant G v{version}基于GPL-3.0-or-later自由软件许可发布，并包含Saurabh Patel的MCP SuperAssistant中以MIT许可授权的代码。完整文本随扩展一并打包。',
 
   'grant.title': '允许浏览器访问',
   'grant.allowed': '已允许访问，你可以关闭此窗口。',

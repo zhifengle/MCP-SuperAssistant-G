@@ -1,6 +1,39 @@
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const packageJson = JSON.parse(readFileSync('./package.json', 'utf8'));
+const moduleDir = dirname(fileURLToPath(import.meta.url));
+const packageJson = JSON.parse(readFileSync(join(moduleDir, 'package.json'), 'utf8'));
+
+/** Build-time env var, falling back to the repository .env for bare `tsc` / test invocations. */
+function readEnv(name: string): string {
+  if (process.env[name] !== undefined) return process.env[name] ?? '';
+  try {
+    const envText = readFileSync(join(moduleDir, '..', '.env'), 'utf8');
+    for (const line of envText.split(/\r?\n/)) {
+      const match = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/);
+      if (match && match[1] === name) return match[2].replace(/^(['"])(.*)\1$/, '$2');
+    }
+  } catch {
+    // No .env in a bare checkout; treat as unset.
+  }
+  return '';
+}
+
+const isFirefoxBuild = readEnv('CLI_CEB_FIREFOX') === 'true';
+
+export function buildBrowserSpecificSettings(isFirefox: boolean) {
+  if (!isFirefox) return {};
+  return {
+    browser_specific_settings: {
+      gecko: {
+        // Project-owned add-on ID; never the upstream mcpsuperassistant.ai address.
+        id: 'mcp-superassistant-g@andrewngcanton-gif.github.io',
+        data_collection_permissions: { required: ['none'] },
+      },
+    },
+  };
+}
 
 /**
  * @prop default_locale
@@ -21,13 +54,11 @@ const manifest = {
   manifest_version: 3,
   default_locale: 'en',
   name: 'MCP SuperAssistant G',
-  browser_specific_settings: {
-    gecko: {
-      id: 'admin@mcpsuperassistant.ai', // must match the published AMO listing
-    },
-  },
+  // Chrome builds omit this block entirely; Firefox builds keep the project-owned add-on ID and
+  // declare no data collection.
+  ...buildBrowserSpecificSettings(isFirefoxBuild),
   version: packageJson.version,
-  version_name: 'v0.2.5',
+  version_name: `v${packageJson.version}`,
   description: 'MCP SuperAssistant G',
   host_permissions: [
     '*://*.perplexity.ai/*',

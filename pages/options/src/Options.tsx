@@ -12,6 +12,19 @@ import { getConnectionStatus, getServerConfig, updateServerConfig, type Connecti
 
 const caution = 'text-xs leading-relaxed text-amber-600 dark:text-amber-500';
 
+const ABOUT_DOCS = [
+  { id: 'notices', file: 'THIRD_PARTY_NOTICES.txt', labelKey: 'options.viewThirdPartyNotices' },
+  { id: 'license', file: 'LICENSE', labelKey: 'options.viewGplLicense' },
+  { id: 'upstream', file: 'LICENSE-UPSTREAM-MIT', labelKey: 'options.viewUpstreamLicense' },
+] as const;
+
+interface AboutDocState {
+  id: string;
+  file: string;
+  status: 'loading' | 'ready' | 'error';
+  text: string;
+}
+
 const useSavedFlash = () => {
   const [saved, setSaved] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -65,6 +78,35 @@ const OptionsInner = () => {
   );
 
   const version = chrome.runtime.getManifest().version;
+
+  /* --- About documents: inline, one shared reader; stale fetches are ignored --- */
+  const [aboutDoc, setAboutDoc] = useState<AboutDocState | null>(null);
+  const openAboutId = useRef<string | null>(null);
+  const aboutRequest = useRef(0);
+
+  const toggleAboutDoc = (id: string, file: string) => {
+    const token = ++aboutRequest.current;
+    if (openAboutId.current === id) {
+      openAboutId.current = null;
+      setAboutDoc(null);
+      return;
+    }
+    openAboutId.current = id;
+    setAboutDoc({ id, file, status: 'loading', text: '' });
+    fetch(chrome.runtime.getURL(file))
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.text();
+      })
+      .then(text => {
+        if (aboutRequest.current !== token) return;
+        setAboutDoc({ id, file, status: 'ready', text });
+      })
+      .catch(() => {
+        if (aboutRequest.current !== token) return;
+        setAboutDoc({ id, file, status: 'error', text: '' });
+      });
+  };
 
   /* --- Browser access (<all_urls>) --- */
   const hasAccess = useFullAccess();
@@ -149,7 +191,7 @@ const OptionsInner = () => {
           <div className="flex items-center gap-3">
             <img src="/icon.svg" alt="" className="h-8 w-8" />
             <div>
-              <h1 className="text-lg font-semibold">MCP SuperAssistant</h1>
+              <h1 className="text-lg font-semibold">MCP SuperAssistant G</h1>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('options.subtitle', { version })}</p>
             </div>
           </div>
@@ -375,6 +417,50 @@ const OptionsInner = () => {
           </details>
         </Card>
 
+        {/* 4. About & open-source notices */}
+        <Card title={t('options.aboutTitle')} description={t('options.aboutDesc')}>
+          <div className="flex flex-wrap gap-2">
+            {ABOUT_DOCS.map(doc => {
+              const isOpen = aboutDoc?.id === doc.id;
+              return (
+                <button
+                  key={doc.id}
+                  type="button"
+                  className={buttonClass}
+                  aria-expanded={isOpen}
+                  aria-controls={isOpen ? 'options-about-doc' : undefined}
+                  onClick={() => toggleAboutDoc(doc.id, doc.file)}>
+                  {t(doc.labelKey)}
+                </button>
+              );
+            })}
+          </div>
+          {aboutDoc ? (
+            <div
+              id="options-about-doc"
+              role="region"
+              aria-label={t('options.aboutTitle')}
+              aria-busy={aboutDoc.status === 'loading'}
+              className="max-h-80 overflow-auto rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+              {aboutDoc.status === 'ready' ? (
+                <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-neutral-800 dark:text-neutral-200">
+                  {aboutDoc.text}
+                </pre>
+              ) : aboutDoc.status === 'error' ? (
+                <p role="status" className="text-sm text-amber-600 dark:text-amber-500">
+                  {t('options.aboutLoadError', { file: aboutDoc.file })}
+                </p>
+              ) : (
+                <p role="status" className="text-sm text-neutral-500 dark:text-neutral-400">
+                  {t('options.aboutLoading')}
+                </p>
+              )}
+            </div>
+          ) : null}
+          <p className="text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
+            {t('options.aboutNote', { version })}
+          </p>
+        </Card>
       </div>
     </div>
   );

@@ -520,6 +520,8 @@ self.addEventListener('error', event => {
 
 chrome.runtime.onInstalled.addListener(async details => {
   logger.debug('Extension installed or updated:', details.reason);
+  // Drop any uninstall URL persisted by an older build under this extension id.
+  void chrome.runtime.setUninstallURL?.('')?.catch?.(() => {});
 
   const currentVersion = chrome.runtime.getManifest().version;
   const installDate = new Date().toISOString();
@@ -591,7 +593,6 @@ initializeExtension()
     logger.error('Error during extension initialization:', error);
     logger.debug('Extension will continue running with limited functionality');
   });
-
 
 logger.debug('Background script loaded');
 logger.debug("Edit 'chrome-extension/src/background/index.ts' and save to reload.");

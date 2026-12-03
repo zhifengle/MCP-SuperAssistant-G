@@ -318,6 +318,15 @@ export const en = {
   'options.sendRightAwayHint': 'Submits the message as soon as it is inserted.',
   'options.messageTemplateSummary': 'Message template',
   'options.placeholdersLabel': 'Placeholders:',
+  'options.aboutTitle': 'About & Open-Source Notices',
+  'options.aboutDesc': 'License information for this build and the third-party packages it bundles.',
+  'options.viewThirdPartyNotices': 'Third-party notices',
+  'options.viewGplLicense': 'GPL-3.0 license',
+  'options.viewUpstreamLicense': 'Upstream MIT notice',
+  'options.aboutLoading': 'Loading…',
+  'options.aboutLoadError': 'Could not read {file}. Try again.',
+  'options.aboutNote':
+    'MCP SuperAssistant G v{version} is free software under GPL-3.0-or-later and includes code from MCP SuperAssistant by Saurabh Patel under the MIT license. Full texts are bundled with the extension.',
 
   'grant.title': 'Allow browser access',
   'grant.allowed': 'Access allowed. You can close this window.',
