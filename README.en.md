@@ -48,12 +48,12 @@ This project supports and acknowledges the LINUX DO community. Thank you for giv
 
 ## Comparison
 
-| Scenario / Experience | Manual copy-paste | Upstream MCP SuperAssistant | **MCP SuperAssistant G** |
-| --- | --- | --- | --- |
-| **Multi-turn & concurrent tool calls** | Hand-carry every step—slow and error-prone | Concurrent calls freeze on a spinner or split prematurely | Waits for the whole batch (incl. >60s calls) then sends one combined result, fully automatic |
-| **Reloading or browsing historical chats** | Rely entirely on manual re-sends | Historical tool cards may re-run automatically | Blocks historical replays and remounted old cards; switching chats cancels stale results |
-| **Token & context cost** | Re-send full instructions every turn | Verbose tool instructions eat context | Compact instructions + optional RTK compression for verbose CLI outputs |
-| **Localization, AI Studio Build/Apps & setup** | — | English-only and requires a source build | ZH/EN UI, AI Studio Build/Apps support, and a `.zip` you can load without building |
+| Scenario / Experience | Manual copy-paste | **MCP SuperAssistant G** |
+| --- | --- | --- |
+| **Multi-turn & concurrent tool calls** | Hand-carry every step—slow and error-prone | Waits for the whole batch (incl. >60s calls) then sends one combined result, fully automatic |
+| **Reloading or browsing historical chats** | Rely entirely on manual re-sends | Blocks historical replays and remounted old cards; switching chats cancels stale results |
+| **Token & context cost** | Re-send full instructions every turn | Compact instructions + optional RTK compression for verbose CLI outputs |
+| **Localization, AI Studio Build/Apps & setup** | — | ZH/EN UI, AI Studio Build/Apps support, and a `.zip` you can load without building |
 
 ## Install in Chrome
 
@@ -171,3 +171,5 @@ This project (**MCP SuperAssistant G**) and its additions and modifications on t
 The upstream baseline is derived from [MCP SuperAssistant](https://github.com/srbhptl39/MCP-SuperAssistant) (commit `30bb204`), whose original MIT License and copyright notice are preserved verbatim in [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT). Thanks to the upstream authors and contributors.
 
 [`main` holds the upstream source snapshot, and `custom` is this project's default branch](https://github.com/andrewngcanton-gif/MCP-SuperAssistant-G/compare/main...custom).
+
+Bug reports and suggestions are welcome via [GitHub Issues](https://github.com/andrewngcanton-gif/MCP-SuperAssistant-G/issues). External code pull requests are not currently accepted; see [CONTRIBUTING.md](CONTRIBUTING.md) for details.

@@ -48,12 +48,12 @@
 
 ## 场景对比
 
-| 场景 / 体验 | 手动复制粘贴 | 原版 MCP SuperAssistant | **MCP SuperAssistant G** |
-| --- | --- | --- | --- |
-| **多轮与并发工具调用** | 每步都要手动搬运，慢且易错 | 多工具并发时易卡转圈或被提前拆单 | 等齐本批工具（含 >60 秒慢调用）后合并发出一条结果，自动闭环 |
-| **刷新或浏览历史对话** | 完全依赖手动重发 | 历史工具卡可能被自动重放 | 拦截历史回放与旧卡重挂，切换会话即取消旧结果 |
-| **Token 与上下文成本** | 每轮重复发送完整指令 | 工具说明冗长、占用上下文 | Compact 精简指令 + 可选 RTK 压缩冗长命令输出 |
-| **本地化、AI Studio Build/Apps 与安装体验** | — | 仅英文界面，且需源码构建 | 中英双语界面、支持 AI Studio Build/Apps、下载 `.zip` 免构建加载 |
+| 场景 / 体验 | 手动复制粘贴 | **MCP SuperAssistant G** |
+| --- | --- | --- |
+| **多轮与并发工具调用** | 每步都要手动搬运，慢且易错 | 等齐本批工具（含 >60 秒慢调用）后合并发出一条结果，自动闭环 |
+| **刷新或浏览历史对话** | 完全依赖手动重发 | 拦截历史回放与旧卡重挂，切换会话即取消旧结果 |
+| **Token 与上下文成本** | 每轮重复发送完整指令 | Compact 精简指令 + 可选 RTK 压缩冗长命令输出 |
+| **本地化、AI Studio Build/Apps 与安装体验** | — | 中英双语界面、支持 AI Studio Build/Apps、下载 `.zip` 免构建加载 |
 
 ## 在 Chrome 中安装
 
@@ -171,3 +171,5 @@ Proxy 启动后，在扩展侧栏连接设置中选 **SSE**、**Server URI** 填
 上游基线代码来自 [MCP SuperAssistant](https://github.com/srbhptl39/MCP-SuperAssistant)（原版提交 `30bb204`），其原始 MIT 许可证与版权声明完整保留在 [LICENSE-UPSTREAM-MIT](LICENSE-UPSTREAM-MIT) 中。感谢原作者和社区贡献者。
 
 [`main` 保存原版源码快照，`custom` 是本项目的默认分支](https://github.com/andrewngcanton-gif/MCP-SuperAssistant-G/compare/main...custom)。
+
+欢迎通过 [GitHub Issues](https://github.com/andrewngcanton-gif/MCP-SuperAssistant-G/issues) 反馈 Bug 或提出建议；本项目暂不合并外部代码 PR，详情见 [CONTRIBUTING.md](CONTRIBUTING.md)。
