@@ -19,6 +19,8 @@ import {
 import { getBrowserTools, executeBrowserTool, listTabsRaw, readTabRaw } from './browser-tools';
 import { browserBridgeStorage } from '@extension/storage';
 import { initCaptureFlow, handleContentReady } from './browser-tools/capture';
+import { handleCustomInstructionsMutation } from './custom-instructions';
+import { CUSTOM_INSTRUCTIONS_MUTATION_MESSAGE } from '@extension/shared/lib/custom-instructions';
 
 // Import message types for type safety
 import type {
@@ -706,6 +708,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
+  // Custom instructions: content contexts delegate migration and edits to this
+  // extension-wide serialized owner so a stale migration cannot overwrite a
+  // confirmed save from another tab.
+  if (message.type === CUSTOM_INSTRUCTIONS_MUTATION_MESSAGE) {
+    handleCustomInstructionsMutation(message, sendResponse);
+    return true; // Async response
+  }
   /* ------------------------------------------------------------------ */
   /* MCP ContextBridge integration                                       */
   /* ------------------------------------------------------------------ */
