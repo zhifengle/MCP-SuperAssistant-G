@@ -67,12 +67,15 @@ interface Chip {
   source: ChipSource;
   href?: string;
   sessionId?: number | null;
+  /** Internal marker for recovery payloads that must not duplicate or leak across conversations. */
+  key?: string;
 }
 
 interface CaptureOptions {
   targetElement?: HTMLElement;
   source?: ChipSource;
   label?: string;
+  key?: string;
 }
 
 /** Derive a human label for a chip from its source hint, falling back to text heuristics. */
@@ -309,12 +312,31 @@ class InputChipManager {
       source: options?.source ?? 'unknown',
       href: typeof window !== 'undefined' ? window.location.href : '',
       sessionId: getCurrentConversationSessionId(),
+      key: options?.key,
     });
     this.adapter = adapter;
     this.ensureUI(anchors);
     this.ensureListeners();
     this.ensureWatchdog();
     return true;
+  }
+
+  /** True while payloads are waiting to be merged on the next send. */
+  hasPendingChips(): boolean {
+    return this.chips.length > 0;
+  }
+
+  /** Pending payload sources, used to tell a recovery merge from an unrelated user draft. */
+  pendingChipSources(): ChipSource[] {
+    return this.chips.map(chip => chip.source);
+  }
+
+  hasChipKey(key: string): boolean {
+    return this.chips.some(chip => chip.key === key);
+  }
+
+  removeChipsByKey(key: string): number {
+    return this.removeMatchingChips(chip => chip.key === key);
   }
 
   /** Called from pilot submitForm (first line). Merges chips into the input via raw insertText, clears them, settles 300ms. */
@@ -419,9 +441,10 @@ class InputChipManager {
     this.migrateFirstTurnToolResultChips(currentHref);
     this.removeMatchingChips(
       chip =>
-        chip.source === 'tool-result' &&
-        !!chip.href &&
-        !isSameConversationContext(chip.href, currentHref, chip.sessionId),
+        (chip.source === 'tool-result' &&
+          !!chip.href &&
+          !isSameConversationContext(chip.href, currentHref, chip.sessionId)) ||
+        (!!chip.key && !!chip.href && !isSameConversationContext(chip.href, currentHref, chip.sessionId)),
     );
   }
 
@@ -429,7 +452,9 @@ class InputChipManager {
   pruneChipsForHref(targetHref: string, sources?: ChipSource[]): number {
     if (!targetHref) return 0;
     return this.removeMatchingChips(
-      chip => chip.href === targetHref && (!sources || sources.includes(chip.source)),
+      chip =>
+        (chip.href === targetHref && (!sources || sources.includes(chip.source))) ||
+        (!!chip.key && chip.href === targetHref),
     );
   }
 
@@ -437,7 +462,9 @@ class InputChipManager {
   pruneChipsNotForHref(currentHref: string, sources?: ChipSource[]): number {
     if (!currentHref) return 0;
     return this.removeMatchingChips(
-      chip => !!chip.href && chip.href !== currentHref && (!sources || sources.includes(chip.source)),
+      chip =>
+        (!!chip.href && chip.href !== currentHref && (!sources || sources.includes(chip.source))) ||
+        (!!chip.key && !!chip.href && chip.href !== currentHref),
     );
   }
 
@@ -895,7 +922,8 @@ class InputChipManager {
     const sameConversation = () => this.adapter === adapter && window.location.href === href;
     const options = input ? {
       canProceed: () => sameConversation() && input.isConnected && adapter.getChipAnchors?.()?.input === input,
-    } : undefined;
+      submissionKind: 'user' as const,
+    } : { submissionKind: 'user' as const };
     const pending = this.chips.slice();
     this.sending = true;
     // This trusted gesture is consumed before the page's turn gate sees it. Retire the old

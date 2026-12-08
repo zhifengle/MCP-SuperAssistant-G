@@ -6,6 +6,7 @@
 
 import type { ToolExecutionUpdatePayload } from '@extension/shared';
 import type { ServerConfig, ConnectionStatus, Tool } from './stores';
+import type { McpToolErrorMeta } from '@extension/shared';
 
 // Base message structure for all communication
 export interface BaseMessage {
@@ -26,6 +27,8 @@ export interface RequestMessage<T = any> extends BaseMessage {
 export interface ResponseMessage<T = any> extends BaseMessage {
   payload?: T;
   error?: string;
+  /** Trusted classification from the actual tool-call boundary (never inferred from text). */
+  errorMeta?: McpToolErrorMeta;
   success?: boolean;
   processingTime?: number;
 }

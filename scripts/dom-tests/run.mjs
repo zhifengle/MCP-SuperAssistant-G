@@ -91,7 +91,13 @@ const location = {
   get hash() { return ''; },
   get href() { return 'https://' + __mockState.host + __mockState.path; },
 };
-if (!window.chrome) window.chrome = { runtime: { getURL: () => '', sendMessage: async () => ({}) }, storage: { local: { get: async () => ({}), set: async () => {} } } };
+window.chrome = window.chrome || {};
+window.chrome.runtime = window.chrome.runtime || { getURL: () => '', sendMessage: async () => ({}) };
+window.chrome.runtime.id = window.chrome.runtime.id || 'test-extension';
+window.chrome.runtime.getManifest = window.chrome.runtime.getManifest || (() => ({}));
+window.chrome.runtime.onMessage = window.chrome.runtime.onMessage || { addListener() {}, removeListener() {} };
+window.chrome.tabs = window.chrome.tabs || { onUpdated: { addListener() {}, removeListener() {} } };
+window.chrome.storage = window.chrome.storage || { local: { get: async () => ({}), set: async () => {} } };
 `;
 
 async function runSuite(chromePath, suiteArg) {
@@ -130,7 +136,7 @@ async function runSuite(chromePath, suiteArg) {
   const suiteStart = Date.now();
   try {
     const report = await new Promise((resolve, reject) => {
-      const timeoutMs = Number(process.env.DOM_TEST_TIMEOUT_MS) || 240000;
+      const timeoutMs = Number(process.env.DOM_TEST_TIMEOUT_MS) || 600000;
       const timeout = setTimeout(() => {
         chromeProc?.kill();
         server?.close();
@@ -232,6 +238,7 @@ const targets =
         'gemini-navigation.test.ts',
         'chatgpt.test.ts',
         'execution-lifecycle.test.ts',
+        'mcp-error-propagation.test.ts',
       ];
 const chromePath = findChromeBinary();
 

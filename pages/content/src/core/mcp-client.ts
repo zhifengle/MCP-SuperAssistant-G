@@ -7,6 +7,12 @@ import { logMessage } from '../utils/helpers';
 import { pluginRegistry } from '../plugins';
 import { TOOL_TIMEOUT_DEFAULTS, classifyToolFailure } from '@extension/shared';
 import { buildUnknownToolError, resolveMetaToolName, runMetaTool } from './metaTools';
+import {
+  attachToolErrorMeta,
+  buildLocalUnknownToolErrorMeta,
+  classifyThrownToolError,
+  hasToolErrorMeta,
+} from '@extension/shared';
 
 // Wording that marks a tool error as an argument/validation failure worth
 // answering with the expected schema ("requires"/"must be one of" are the
@@ -463,10 +469,12 @@ class McpClient {
     const unknownToolError = buildUnknownToolError(toolName, availableTools, enabledTools, isLoadingEnablement);
     if (unknownToolError) {
       logMessage(`[McpClient] Intercepted unknown tool locally: ${toolName}`);
+      const error = new Error(unknownToolError);
+      attachToolErrorMeta(error, buildLocalUnknownToolErrorMeta(toolName));
       if (options?.executionId) {
         useToolStore.getState().completeToolExecution(options.executionId, null, 'failed', unknownToolError);
       }
-      throw new Error(unknownToolError);
+      throw error;
     }
 
     logMessage(`[McpClient] Calling tool: ${toolName} with args: ${JSON.stringify(args)}`);
@@ -512,17 +520,25 @@ class McpClient {
         connectionStore.setDisconnected(`Tool call failed: ${errorMessage}`);
       }
 
+      // Schema-on-error: if this looks like a validation error and we know the
+      // tool's schema client-side, append it so the model can self-correct.
+      const errorMeta =
+        (hasToolErrorMeta(error) ? error.toolErrorMeta : undefined) ??
+        (toolName.startsWith('browser_') ? undefined : classifyThrownToolError(error)) ??
+        undefined;
       const failedTool = useToolStore.getState().availableTools.find(x => x.name === toolName);
       if (terminalStatus === 'failed' && failedTool && SCHEMA_HINT_TRIGGER.test(errorMessage)) {
-        throw new Error(
-          `${errorMessage}
-
-Expected input_schema for ${toolName}:
-` +
+        const enriched = new Error(
+          `${errorMessage}\n\nExpected input_schema for ${toolName}:\n` +
             JSON.stringify(failedTool.input_schema, null, 2),
         );
+        attachToolErrorMeta(enriched, errorMeta);
+        throw enriched;
       }
 
+      if (errorMeta && !(hasToolErrorMeta(error) && error.toolErrorMeta)) {
+        attachToolErrorMeta(error, errorMeta);
+      }
       throw error;
     }
   }
