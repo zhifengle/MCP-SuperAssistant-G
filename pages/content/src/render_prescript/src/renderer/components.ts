@@ -1,4 +1,5 @@
 import { CONFIG } from '../core/config';
+import { formatToolCallError } from './toolCallError';
 import { safelySetContent, scheduleWork } from '../utils/index';
 import { storeExecutedFunction, generateContentSignature } from '../mcpexecute/storage';
 import { checkAndDisplayFunctionHistory, createHistoryPanel, updateHistoryPanel } from './functionHistory';
@@ -8,12 +9,10 @@ import {
   bindI18nDomSync,
   classifyToolFailure,
   clearI18nText,
-  formatToolErrorMessage,
   hasToolErrorMeta,
   setI18nAttr,
   setI18nText,
   t,
-  type McpToolErrorMeta,
 } from '@extension/shared';
 import { isLocalMetaTool } from '../utils/metaToolNames';
 import { noteGeminiRecoveryProgress } from '../recovery/geminiRecoveryBudget';
@@ -699,7 +698,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
         const failureStatus = classifyToolFailure(rawErrorMessage, storeExec?.status);
         const isCancelled = failureStatus === 'cancelled';
 
-        const errorMessage = formatToolErrorMessage(rawErrorMessage);
+        const errorMessage = formatToolCallError(toolError, functionName, performance.now() - t0);
 
         const navigatedAway = hasNavigatedAway();
 

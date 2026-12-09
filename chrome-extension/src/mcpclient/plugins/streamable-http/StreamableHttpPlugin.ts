@@ -2,7 +2,9 @@ import { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { ITransportPlugin, PluginMetadata, PluginConfig, ToolCallOptions } from '../../types/plugin.js';
+import type { StreamableHttpPluginConfig } from '../../types/config.js';
 import { buildToolCallRequestOptions } from '../requestOptions.js';
+import { MCP_TOOL_CALL_TIMEOUT_MS } from '@extension/shared';
 import { createLogger } from '@extension/shared/lib/logger';
 
 
@@ -17,11 +19,19 @@ export class StreamableHttpPlugin implements ITransportPlugin {
     author: 'MCP SuperAssistant'
   };
 
+  private config: StreamableHttpPluginConfig = {};
   private transport: Transport | null = null;
 
   async initialize(config: PluginConfig): Promise<void> {
-    // Configuration can be used for future enhancements
-    logger.debug(`Initialized with config:`, config);
+    this.config = {
+      keepAlive: true,
+      connectionTimeout: 5000,
+      readTimeout: MCP_TOOL_CALL_TIMEOUT_MS,
+      fallbackToSSE: false,
+      maxRetries: 2,
+      ...config,
+    } as StreamableHttpPluginConfig;
+    logger.debug(`Initialized with config:`, this.config);
   }
 
   async connect(uri: string): Promise<Transport> {
@@ -105,7 +115,7 @@ export class StreamableHttpPlugin implements ITransportPlugin {
     return {
       keepAlive: true,
       connectionTimeout: 5000,
-      readTimeout: 30000,
+      readTimeout: MCP_TOOL_CALL_TIMEOUT_MS,
       fallbackToSSE: false,
       maxRetries: 2,
     };
@@ -134,8 +144,16 @@ export class StreamableHttpPlugin implements ITransportPlugin {
     logger.debug(`Calling tool: ${toolName}`);
 
     try {
-      const requestOptions = buildToolCallRequestOptions(options);
-      const result = await client.callTool({ name: toolName, arguments: args }, undefined, requestOptions);
+      const requestOptions = buildToolCallRequestOptions(options) ?? {};
+      const timeout =
+        this.config.readTimeout && this.config.readTimeout > 0
+          ? this.config.readTimeout
+          : MCP_TOOL_CALL_TIMEOUT_MS;
+      const result = await client.callTool(
+        { name: toolName, arguments: args },
+        undefined,
+        { ...requestOptions, timeout: options?.timeoutMs ?? timeout },
+      );
       logger.debug(`Tool call completed: ${toolName}`);
       return result;
     } catch (error) {

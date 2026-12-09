@@ -3,9 +3,11 @@
  * background (chrome-extension) and content scripts (pages/content).
  */
 
+import { MCP_TOOL_CALL_TIMEOUT_MS } from '../mcpToolTimeout.js';
+
 export const TOOL_TIMEOUT_DEFAULTS = {
-  defaultMs: 60_000,
-  longRunningMs: 120_000,
+  defaultMs: MCP_TOOL_CALL_TIMEOUT_MS,
+  longRunningMs: MCP_TOOL_CALL_TIMEOUT_MS,
   maxTotalMs: 300_000,
   bridgeBufferMs: 5_000,
   settleHardCapMs: 310_000,

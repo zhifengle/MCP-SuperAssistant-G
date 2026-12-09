@@ -6,6 +6,7 @@ import type { ITransportPlugin, PluginMetadata, PluginConfig, ToolCallOptions } 
 import { buildToolCallRequestOptions } from '../requestOptions.js';
 import type { WebSocketPluginConfig } from '../../types/config.js';
 import { WebSocketTransport } from './WebSocketTransport.js';
+import { MCP_TOOL_CALL_TIMEOUT_MS } from '@extension/shared';
 import { createLogger } from '@extension/shared/lib/logger';
 
 
@@ -34,6 +35,7 @@ export class WebSocketPlugin implements ITransportPlugin {
       pongTimeout: 5000,
       maxReconnectAttempts: 3,
       binaryType: 'arraybuffer',
+      readTimeout: MCP_TOOL_CALL_TIMEOUT_MS,
       ...config,
     } as WebSocketPluginConfig;
 
@@ -160,6 +162,7 @@ export class WebSocketPlugin implements ITransportPlugin {
       protocols: ['mcp-v1'],
       maxReconnectAttempts: 3,
       binaryType: 'arraybuffer',
+      readTimeout: MCP_TOOL_CALL_TIMEOUT_MS,
       // Removed ping/pong settings - using MCP protocol connection management
     };
   }
@@ -203,8 +206,16 @@ export class WebSocketPlugin implements ITransportPlugin {
     logger.debug(`Calling tool: ${toolName}`);
 
     try {
-      const requestOptions = buildToolCallRequestOptions(options);
-      const result = await client.callTool({ name: toolName, arguments: args }, undefined, requestOptions);
+      const requestOptions = buildToolCallRequestOptions(options) ?? {};
+      const timeout =
+        this.config.readTimeout && this.config.readTimeout > 0
+          ? this.config.readTimeout
+          : MCP_TOOL_CALL_TIMEOUT_MS;
+      const result = await client.callTool(
+        { name: toolName, arguments: args },
+        undefined,
+        { ...requestOptions, timeout: options?.timeoutMs ?? timeout },
+      );
       logger.debug(`Tool call completed: ${toolName}`);
       return result;
     } catch (error) {

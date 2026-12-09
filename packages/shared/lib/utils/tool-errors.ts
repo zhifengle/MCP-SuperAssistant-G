@@ -28,22 +28,3 @@ export function classifyToolFailure(rawErrorMessage: string, executionStatus?: s
   if (executionStatus === 'timed_out' || isTimeoutToolError(rawErrorMessage)) return 'timed_out';
   return 'failed';
 }
-
-const STRUCTURED_TOOL_ERROR_PATTERN =
-  /MCP error -?\d+|"jsonrpc"|Expected input_schema|invalid arguments|Unknown tool\b/i;
-
-export function formatToolErrorMessage(rawErrorMessage: string): string {
-  if (STRUCTURED_TOOL_ERROR_PATTERN.test(rawErrorMessage)) {
-    return rawErrorMessage;
-  }
-  if (rawErrorMessage.includes('not connected') || rawErrorMessage.includes('connection')) {
-    return 'Connection lost. Please check your MCP server connection.';
-  }
-  if (rawErrorMessage.includes('timeout')) {
-    return 'Request timed out. Please try again.';
-  }
-  if (rawErrorMessage.includes('server unavailable') || rawErrorMessage.includes('SERVER_UNAVAILABLE')) {
-    return 'MCP server is unavailable. Please check the server status.';
-  }
-  return rawErrorMessage;
-}

@@ -5,7 +5,7 @@ export function buildToolCallRequestOptions(options?: ToolCallOptions) {
   if (!options) return undefined;
   return {
     signal: options.signal,
-    timeout: options.timeoutMs ?? TOOL_TIMEOUT_DEFAULTS.defaultMs,
+    ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
     maxTotalTimeout: options.maxTotalTimeoutMs ?? TOOL_TIMEOUT_DEFAULTS.maxTotalMs,
     resetTimeoutOnProgress: true,
     ...(options.onProgress

@@ -3,9 +3,11 @@
 
 import {
   findVisibleGeminiStopControl,
+  isGeminiComposerEditorTarget,
   isGeminiControlDisabled,
   isGeminiStopControl,
   looksLikeGeminiSendControl,
+  resolveActiveGeminiComposer,
 } from './geminiControls';
 import {
   noteSubmissionGesture,
@@ -20,8 +22,6 @@ export type GeminiSubmissionKind = "user" | "tool-result" | "recovery";
 
 const GEMINI_HOST = 'gemini.google.com';
 
-const STOP_CONTROL_RE =
-  /(?:^|[\s_-])(?:stop|pause)(?:[\s_-]|$)|停止|中止|暫停|暂停|중지/i;
 const REGENERATE_CONTROL_RE =
   /\b(?:regenerate|redo|try again)\b|重新生成|重新產生|再试一次|再試一次/i;
 
@@ -458,9 +458,6 @@ const hasSubsequentUserQuery = (target: Element): boolean => {
   return (target.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 };
 
-export const hasVisibleGeminiStopControl = (): boolean =>
-  isBrowser() && findVisibleGeminiStopControl(document) !== null;
-
 const hasForeignModelResponse = (origin: { baselineResponses?: WeakSet<Element>; modelResponses: Set<Element> }): boolean => {
   if (origin.modelResponses.size === 0) return false;
   for (const mr of Array.from(document.querySelectorAll("model-response"))) {
@@ -632,6 +629,8 @@ const ensureGeminiGateDomObserver = (): void => {
       "hidden",
       "aria-label",
       "disabled",
+      "fonticon",
+      "data-mat-icon-name",
     ],
   });
 };
@@ -654,15 +653,26 @@ export const isGeminiFirstTurnMigrationAllowed = (fromPath: string, toPath: stri
   return migratedTurnOrigin.fromPath === fromPath && migratedTurnOrigin.toPath === toPath;
 };
 
+export const hasVisibleGeminiStopControl = (): boolean => {
+  if (!isBrowser()) return false;
+  const composer = resolveActiveGeminiComposer();
+  if (!composer) return false;
+  return findVisibleGeminiStopControl(composer.root) !== null;
+};
+
+const looksLikeGeminiSendButton = (button: HTMLButtonElement): boolean =>
+  looksLikeGeminiSendControl(button);
+
 const resolveGeminiComposerElement = (hint?: Element | null): Element | null => {
+  const composer = resolveActiveGeminiComposer();
+  if (composer && (!hint || composer.root.contains(hint))) {
+    return composer.input;
+  }
   if (hint) {
     const direct = hint.closest(".ql-editor, [contenteditable=true], textarea");
-    if (direct) return direct;
-    const area = hint.closest(".input-area, .input-area-container, .chat-input-container, .text-input-field, form");
-    const inside = area?.querySelector(".ql-editor, [contenteditable=true], textarea");
-    if (inside) return inside;
+    if (direct && isGeminiComposerEditorTarget(direct)) return direct;
   }
-  return isBrowser() ? document.querySelector(".ql-editor, [contenteditable=true], textarea") : null;
+  return composer?.input ?? null;
 };
 
 export const notifyGeminiSubmission = (
@@ -719,13 +729,14 @@ const looksLikeGeminiRegenerateControl = (control: Element): boolean => {
   if (control.closest(".function-block, #mcp-input-chips-host")) return false;
   if (
     control instanceof HTMLButtonElement &&
-    (isGeminiControlDisabled(control) || looksLikeGeminiSendControl(control) || isGeminiStopControl(control))
+    (isGeminiControlDisabled(control) || looksLikeGeminiSendButton(control) || isGeminiStopControl(control))
   ) {
     return false;
   }
   if (control.getAttribute("disabled") !== null || control.getAttribute("aria-disabled") === "true") {
     return false;
   }
+  if (isGeminiStopControl(control)) return false;
   const className = typeof (control as HTMLElement).className === "string" ? (control as HTMLElement).className : "";
   const vocab = [
     control.getAttribute("aria-label"),
@@ -737,7 +748,6 @@ const looksLikeGeminiRegenerateControl = (control: Element): boolean => {
   ]
     .filter(Boolean)
     .join(" ");
-  if (STOP_CONTROL_RE.test(vocab)) return false;
   return REGENERATE_CONTROL_RE.test(vocab);
 };
 
@@ -847,7 +857,7 @@ const onWindowKeydown = (e: KeyboardEvent): void => {
   if (!isGeminiHost()) return;
   if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
   const target = resolveEventElement(e.target);
-  if (!target?.closest('.ql-editor, [contenteditable="true"], textarea')) return;
+  if (!isGeminiComposerEditorTarget(target)) return;
   notifyGeminiSubmission(target);
 };
 
@@ -858,7 +868,7 @@ const onWindowClick = (e: MouseEvent): void => {
     target?.closest('button') ??
     (e.composedPath?.().find(node => node instanceof HTMLButtonElement) as HTMLButtonElement | undefined) ??
     null;
-  if (button instanceof HTMLButtonElement && !isGeminiControlDisabled(button) && looksLikeGeminiSendControl(button)) {
+  if (button instanceof HTMLButtonElement && !isGeminiControlDisabled(button) && looksLikeGeminiSendButton(button)) {
     notifyGeminiSubmission(button);
     return;
   }

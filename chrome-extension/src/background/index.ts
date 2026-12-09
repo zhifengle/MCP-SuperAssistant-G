@@ -846,7 +846,7 @@ async function handleMcpMessage(
             logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
             result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName, connectionType, {
               signal: controller.signal,
-              timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : TOOL_TIMEOUT_DEFAULTS.defaultMs,
+              timeoutMs: typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : undefined,
               maxTotalTimeoutMs:
                 typeof maxTotalTimeoutMs === 'number' ? maxTotalTimeoutMs : TOOL_TIMEOUT_DEFAULTS.maxTotalMs,
               onProgress: executionId

@@ -1,24 +1,32 @@
-import { contextBridge } from './context-bridge';
+import {
+  contextBridge,
+  isUndeliveredIpcError,
+  type ContextBridgeError,
+  type ContextBridgeErrorKind,
+} from './context-bridge';
 import { useConnectionStore } from '../stores/connection.store';
 import { useToolStore } from '../stores/tool.store';
 import { eventBus } from '../events/event-bus';
 import type { ServerConfig, ConnectionStatus } from '../types/stores';
 import { logMessage } from '../utils/helpers';
 import { pluginRegistry } from '../plugins';
-import { TOOL_TIMEOUT_DEFAULTS, classifyToolFailure } from '@extension/shared';
 import { buildUnknownToolError, resolveMetaToolName, runMetaTool } from './metaTools';
 import {
   attachToolErrorMeta,
   buildLocalUnknownToolErrorMeta,
   classifyThrownToolError,
+  classifyToolFailure,
   hasToolErrorMeta,
+  isRecoverableToolErrorMeta,
+  MCP_TOOL_CALL_BRIDGE_TIMEOUT_MS,
+  TOOL_TIMEOUT_DEFAULTS,
+  type McpToolErrorMeta,
 } from '@extension/shared';
 
 // Wording that marks a tool error as an argument/validation failure worth
 // answering with the expected schema ("requires"/"must be one of" are the
 // browser tools' phrasing; the rest matches proxy/Zod errors).
 const SCHEMA_HINT_TRIGGER = /invalid|requir|schema|argument|parameter|missing|must be|expected/i;
-const LONG_RUNNING_TOOL_PATTERN = /(^|[._-])(run_shell|shell|exec|bash|cmd|terminal)([._-]|$)/i;
 
 export interface CallToolCallOptions {
   executionId?: string;
@@ -480,10 +488,11 @@ class McpClient {
     logMessage(`[McpClient] Calling tool: ${toolName} with args: ${JSON.stringify(args)}`);
 
     const adapterName = pluginRegistry.getActivePlugin()?.name || 'unknown';
-    const timeoutMs =
-      options?.timeoutMs ??
-      (LONG_RUNNING_TOOL_PATTERN.test(toolName) ? TOOL_TIMEOUT_DEFAULTS.longRunningMs : TOOL_TIMEOUT_DEFAULTS.defaultMs);
-    const maxTotalTimeoutMs = Math.max(options?.maxTotalTimeoutMs ?? TOOL_TIMEOUT_DEFAULTS.maxTotalMs, timeoutMs);
+    const timeoutMs = options?.timeoutMs;
+    const maxTotalTimeoutMs = Math.max(
+      options?.maxTotalTimeoutMs ?? TOOL_TIMEOUT_DEFAULTS.maxTotalMs,
+      timeoutMs ?? TOOL_TIMEOUT_DEFAULTS.defaultMs,
+    );
 
     const executionId = useToolStore.getState().startToolExecution(toolName, args, {
       id: options?.executionId,
@@ -495,7 +504,16 @@ class McpClient {
         'background',
         'mcp:call-tool',
         { toolName, args, adapterName, executionId, timeoutMs, maxTotalTimeoutMs },
-        { timeout: maxTotalTimeoutMs + TOOL_TIMEOUT_DEFAULTS.bridgeBufferMs, retries: 0 },
+        {
+          timeout: Math.max(
+            maxTotalTimeoutMs + TOOL_TIMEOUT_DEFAULTS.bridgeBufferMs,
+            MCP_TOOL_CALL_BRIDGE_TIMEOUT_MS,
+          ),
+          retries: 1,
+          // Only retry when Chrome could not reach the background worker at all (e.g. cold wake-up);
+          // never re-execute a tool call after timeout or after background already returned an error.
+          shouldRetry: isUndeliveredIpcError,
+        },
       );
 
       const currentExec = useToolStore.getState().getToolExecution(executionId);
@@ -515,17 +533,24 @@ class McpClient {
 
       useToolStore.getState().completeToolExecution(executionId, null, terminalStatus, errorMessage);
 
-      if (terminalStatus === 'failed' && this.isConnectionError(errorMessage)) {
+      // Schema-on-error and recovery classification metadata (resolved before connection-error check
+      // so structured tool/argument errors mentioning "timeout_secs" or "connection" never drop status).
+      const errorMeta =
+        (hasToolErrorMeta(error) ? error.toolErrorMeta : undefined) ??
+        (toolName.startsWith('browser_') ? undefined : classifyThrownToolError(error)) ??
+        undefined;
+      const bridgeErrorKind = (error as ContextBridgeError)?.bridgeErrorKind;
+
+      // Check if this is a connection-related error (per-call timeouts stay connected;
+      // background health checks own actual server drops).
+      if (terminalStatus === 'failed' && this.isConnectionError(errorMessage, { errorMeta, bridgeErrorKind })) {
         logMessage(`[McpClient] Tool call failed due to connection issue, updating connection status`);
         connectionStore.setDisconnected(`Tool call failed: ${errorMessage}`);
       }
 
       // Schema-on-error: if this looks like a validation error and we know the
       // tool's schema client-side, append it so the model can self-correct.
-      const errorMeta =
-        (hasToolErrorMeta(error) ? error.toolErrorMeta : undefined) ??
-        (toolName.startsWith('browser_') ? undefined : classifyThrownToolError(error)) ??
-        undefined;
+
       const failedTool = useToolStore.getState().availableTools.find(x => x.name === toolName);
       if (terminalStatus === 'failed' && failedTool && SCHEMA_HINT_TRIGGER.test(errorMessage)) {
         const enriched = new Error(
@@ -589,19 +614,26 @@ class McpClient {
   /**
    * Check if an error message indicates a connection problem
    */
-  private isConnectionError(errorMessage: string): boolean {
-    if (classifyToolFailure(errorMessage) !== 'failed') {
-      return false;
-    }
+  private isConnectionError(
+    errorMessage: string,
+    context?: { errorMeta?: McpToolErrorMeta; bridgeErrorKind?: ContextBridgeErrorKind },
+  ): boolean {
+    if (context?.bridgeErrorKind === 'timeout' || context?.bridgeErrorKind === 'ipc_error') return false;
+    if (isRecoverableToolErrorMeta(context?.errorMeta)) return false;
+    if (context?.errorMeta?.source === 'http' && context?.errorMeta?.httpStatus === 400) return false;
+    if (/MCP error -32001\b/i.test(errorMessage)) return false;
+
     const connectionErrorPatterns = [
       /connection refused/i,
       /econnrefused/i,
+      /etimedout/i,
       /network error/i,
       /server unavailable/i,
       /could not connect/i,
       /connection failed/i,
       /transport error/i,
       /fetch failed/i,
+      /not connected to any mcp server/i,
       /chrome runtime error/i,
     ];
 

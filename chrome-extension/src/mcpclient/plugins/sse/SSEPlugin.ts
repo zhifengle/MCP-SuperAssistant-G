@@ -6,6 +6,7 @@ import { LoggingMessageNotificationSchema } from '@modelcontextprotocol/sdk/type
 import type { ITransportPlugin, PluginMetadata, PluginConfig, ToolCallOptions } from '../../types/plugin.js';
 import { buildToolCallRequestOptions } from '../requestOptions.js';
 import type { SSEPluginConfig } from '../../types/config.js';
+import { MCP_TOOL_CALL_TIMEOUT_MS } from '@extension/shared';
 import { createLogger } from '@extension/shared/lib/logger';
 
 
@@ -29,7 +30,7 @@ export class SSEPlugin implements ITransportPlugin {
     this.config = {
       keepAlive: true,
       connectionTimeout: 5000,
-      readTimeout: 30000,
+      readTimeout: MCP_TOOL_CALL_TIMEOUT_MS,
       ...config,
     } as SSEPluginConfig;
 
@@ -120,7 +121,7 @@ export class SSEPlugin implements ITransportPlugin {
     return {
       keepAlive: true,
       connectionTimeout: 5000,
-      readTimeout: 30000,
+      readTimeout: MCP_TOOL_CALL_TIMEOUT_MS,
       headers: {
         Accept: 'text/event-stream',
         'Cache-Control': 'no-cache',
@@ -151,8 +152,16 @@ export class SSEPlugin implements ITransportPlugin {
     logger.debug(`Calling tool: ${toolName}`);
 
     try {
-      const requestOptions = buildToolCallRequestOptions(options);
-      const result = await client.callTool({ name: toolName, arguments: args }, undefined, requestOptions);
+      const requestOptions = buildToolCallRequestOptions(options) ?? {};
+      const timeout =
+        this.config.readTimeout && this.config.readTimeout > 0
+          ? this.config.readTimeout
+          : MCP_TOOL_CALL_TIMEOUT_MS;
+      const result = await client.callTool(
+        { name: toolName, arguments: args },
+        undefined,
+        { ...requestOptions, timeout: options?.timeoutMs ?? timeout },
+      );
       logger.debug(`Tool call completed: ${toolName}`);
       return result;
     } catch (error) {

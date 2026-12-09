@@ -12,6 +12,7 @@ import {
   getPreviousExecution,
 } from '../mcpexecute/storage';
 import { displayResult } from './components';
+import { formatToolCallError } from './toolCallError';
 import { getCurrentConversationSessionId, isSameConversationContext } from '../provenance/conversationRoute';
 import { claimGeminiManualInvocation, isGeminiHost } from '../provenance/geminiTurnGate';
 import {
@@ -22,7 +23,7 @@ import {
   registerAistudioInvocation,
 } from '../provenance/aistudioTurnGate';
 import { createLogger } from '@extension/shared/lib/logger';
-import { classifyToolFailure, formatToolErrorMessage, setI18nAttr, setI18nText } from '@extension/shared';
+import { classifyToolFailure, setI18nAttr, setI18nText } from '@extension/shared';
 import { useToolStore } from '../../../stores/tool.store';
 import { applyExecutionStatusClass, bindCardExecutionLifecycle } from './executionLifecycle';
 
@@ -296,7 +297,7 @@ export const updateHistoryPanel = (
         const failureStatus = classifyToolFailure(rawErrorMessage, storeExec?.status);
         const isCancelled = failureStatus === 'cancelled';
 
-        const errorMessage = formatToolErrorMessage(rawErrorMessage);
+        const errorMessage = formatToolCallError(toolError, executionData.functionName, performance.now() - t0);
 
         const navigatedAway = hasNavigatedAway();
 
