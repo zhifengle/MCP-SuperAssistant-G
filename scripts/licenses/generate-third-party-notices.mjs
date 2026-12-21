@@ -22,7 +22,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const DEFAULT_OUT_DIR = join(repoRoot, 'dist');
+const DEFAULT_OUT_DIR = join(repoRoot, process.env['CLI_CEB_FIREFOX'] === 'true' ? 'dist-firefox' : 'dist');
 const MANIFESTS_DIR = join(repoRoot, '.turbo', 'bundled-modules');
 const MANIFEST_TARGETS = ['background', 'content', 'options'];
 const UPSTREAM_LICENSES_DIR = join(repoRoot, 'scripts', 'licenses', 'upstream-licenses');
