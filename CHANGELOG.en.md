@@ -10,6 +10,11 @@
 
 User-facing release history for **MCP SuperAssistant G**.
 
+### v0.3.5 (2026-12-23)
+
+- **Added automatic MCP image attachments on Gemini and AI Studio.** When an MCP tool returns images, the extension previews thumbnails on the card and attaches them directly to the native composer (with targeted retry and cross-chat isolation, without pasting base64 text). **Limits:** Gemini & AI Studio only; PNG / JPEG / WebP only (verified by file header); ≤ 4 MiB per image, ≤ 4 images per tool result, ≤ 12 MiB per result/batch, and ≤ 8 images per batch (manual uploads are unaffected).
+- **Fixed the AI Studio MCP button disappearing alongside third-party extensions such as Gemini Voyager (#19).** Button injection now targets visible AI Studio composers with automatic self-healing relocation, and multi-account `/u/<n>/` URLs are now supported.
+
 ### v0.3.4 (2026-12-19)
 
 - **Added dual-architecture compatibility for Gemini's rolled-out React/Lexical capsule UI alongside the legacy Angular/Quill UI (#11).** On rolled-out Gemini pages, the 32px **MCP** button now mounts inline next to the left `+` control, pending chips stack cleanly above the 3-column composer grid, Lexical paste/clear operations verify exact draft preservation without cross-chat leakage or duplicate retries, and user result bubbles fold non-destructively in a React-safe way while preserving late content and mixed prompt order.

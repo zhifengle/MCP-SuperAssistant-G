@@ -141,6 +141,7 @@ Proxy 启动后，在扩展侧栏连接设置中选 **SSE**、**Server URI** 填
 
 ## 新功能与改进
 
+- **支持 Gemini 与 AI Studio 的 MCP 图片结果自动附带。** MCP 工具返回 PNG / JPEG / WebP 图片时，自动校验并在卡片预览缩略图、挂入原生输入框附件区（支持失败重试，不塞入 base64 也不破坏原生图片气泡）；单图 ≤ 4 MiB、单次 ≤ 4 张、单次/单批 ≤ 12 MiB 且单批 ≤ 8 张（仅限 Gemini / AI Studio 自动附带，不影响手动上传）。
 - **WebCodex 深度适配、RTK 省流开关与多平台启动脚本。** 内置 WebCodex（`v0.5.0` / `v0.5.1`）文件搜索、读取、编辑与多行脚本规则；侧栏可选开启 **Instructions → Use RTK with WebCodex**，按需压缩搜索、测试、构建等冗长命令输出以减少上下文占用（见 [RTK_GUIDE.md](RTK_GUIDE.md)）；提供 Windows / macOS 共享启动脚本、Linux 独立 `systemd --user` 脚本与分系统接入指南。
 - **支持 Google AI Studio Build / Apps。** 新增 `/app/apps` 与 `/apps/<id>` 工作区支持，可在左侧对话栏完成多轮自动工具闭环与结果折叠，不影响右侧代码编辑器。
 - **自定义指令跨站点持久化与导入 / 导出。** 自定义指令改由后台服务统一串行持久化到扩展本地存储（`chrome.storage.local`），首次启动自动迁移各站点旧配置并在 Gemini、AI Studio 等多标签页间实时同步，清理站点数据或原地重载扩展均不丢失；侧边栏 **Instructions** 卡片底部同时提供 JSON 导出与 `.json`/`.txt`/`.md` 导入。
@@ -166,15 +167,15 @@ Proxy 启动后，在扩展侧栏连接设置中选 **SSE**、**Server URI** 填
 
 ## 更新记录
 
+### v0.3.5（2026-12-23）
+
+- **新增 Gemini 与 AI Studio 的 MCP 图片附件自动附带。** MCP 工具返回图片时，扩展会在卡片内预览缩略图并自动挂入原生输入框附件区（支持失败重试与跨会话隔离，不再把 base64 塞进文本框）。**限制**：仅支持 Gemini / AI Studio 自动附带；仅限 PNG / JPEG / WebP（校验真实文件头）；单图 ≤ 4 MiB、单次结果 ≤ 4 张、单次/单批总计 ≤ 12 MiB 且单批 ≤ 8 张（不影响手动上传）。
+- **修复 AI Studio 与第三方扩展（如 Gemini Voyager）共存时 MCP 按钮消失的问题（#19）。** 按钮注入改按可见 AI Studio 输入区精准定位并支持隐藏后自动自愈迁移，同时补齐 `/u/<n>/` 多账号路径支持。
+
 ### v0.3.4（2026-12-19）
 
 - **新增 Gemini 灰度新版单行胶囊 UI（React + Lexical）双架构兼容（#11）。** 在灰度新版 Gemini 页面中，32px **MCP** 按钮内联挂载到输入框左侧 `+` 按钮同行，芯片栏叠放于三列 Grid 上方；Lexical 写入与清空会严格校验草稿完整性并防止跨会话串写或重复粘贴；用户侧工具结果气泡采用 React 安全非破坏性兄弟挂载折叠，兼顾晚到正文与前后混排保序，同时与旧版 Angular/Quill 界面共用同一适配器无缝兼容。
 - **新增胶囊限定自适应落地等待时限与脱敏失败诊断（#11）。** 针对 Gemini 胶囊 Task 模式下长文本多芯片回传可能因 Lexical 异步协调慢而误报失败的问题，仅对胶囊芯片刷入启用 450–1800 ms 自适应等待上限（保持 15 ms 轮询与公共 240 ms 默认值不变），并附带零正文泄漏的结构化诊断信息。
-
-### v0.3.3（2026-12-16）
-
-- **修复多行数组 / 对象参数被丢弃的问题（#16），并防止普通代码块误执行。** 当模型把 `items` 等数组或对象参数拆成多行书写（无论末尾是否多吐尾逗号）时，全站点现在都能正确保留原生数组/对象类型并完整展示在「查看原文」中，不再丢字段触发 `missing required field` 报错；同时严格拦截顶层 JSON 数组与包裹 `function_call_start` 示例的 JS/TS 代码块，避免普通代码示例被误渲染或误执行。
-- **新增 Gemini `{"type": "function_call"}` 伪 JSONL 格式漂移自愈（含漏前缀、缺结束行与同回复多代码块）。** 当 Gemini 输出 `function_call` + `parameter` 走样调用、漏写唯一已启用工具前缀（如 `read_files` / `run_shell`）或同条回复输出多个漂移块时，扩展绝不直接执行畸形 JSON，而是挂载 1 条行内重试提示并在全自动满足守卫时自动重插一次完整 MCP 指令，不再静默卡死。
 
 > 更早版本的更新说明见 [完整更新记录（CHANGELOG.md）](CHANGELOG.md)，深度定制说明见 [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md)。
 

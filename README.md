@@ -145,6 +145,7 @@ Once the proxy is running, choose **SSE** in the extension sidebar's connection 
 
 ## New features and improvements
 
+- **Automatic MCP image attachments on Gemini & AI Studio.** Previews PNG / JPEG / WebP image results on tool cards and attaches them straight into the native composer with targeted retry—no base64 dumps and no broken image bubbles (Gemini & AI Studio only; verified image headers; ≤ 4 MiB/image, ≤ 4/result, ≤ 12 MiB & ≤ 8 images/batch; manual uploads unaffected).
 - **Deep WebCodex integration, RTK output compression & multi-OS launchers.** Built-in guidance for WebCodex (`v0.5.0` / `v0.5.1`) search, batched range reads, edits, and multiline scripts; an optional **Instructions → Use RTK with WebCodex** sidebar toggle trims verbose CLI output on noisy commands such as search, tests, and builds (see [RTK_GUIDE.en.md](RTK_GUIDE.en.md)); and shared Windows/macOS plus standalone Linux `systemd --user` launcher scripts with dedicated setup guides.
 - **Support for Google AI Studio Build / Apps.** Added `/app/apps` and `/apps/<id>` workspace support with multi-turn automatic tool loops and collapsible result bubbles in the left chat pane without touching the code editor.
 - **Cross-site Custom Instructions persistence & Import/Export.** Custom Instructions are serialized through the background service worker into extension local storage (`chrome.storage.local`), automatically migrating legacy per-site entries once on startup, syncing live across tabs (such as Gemini and AI Studio), and surviving site-data clears or in-place extension reloads; the sidebar **Instructions** card also adds JSON export and `.json`/`.txt`/`.md` import.
@@ -170,15 +171,15 @@ Once the proxy is running, choose **SSE** in the extension sidebar's connection 
 
 ## Changelog
 
+### v0.3.5 (2026-12-23)
+
+- **Added automatic MCP image attachments on Gemini and AI Studio.** When an MCP tool returns images, the extension previews thumbnails on the card and attaches them directly to the native composer (with targeted retry and cross-chat isolation, without pasting base64 text). **Limits:** Gemini & AI Studio only; PNG / JPEG / WebP only (verified by file header); ≤ 4 MiB per image, ≤ 4 images per tool result, ≤ 12 MiB per result/batch, and ≤ 8 images per batch (manual uploads are unaffected).
+- **Fixed the AI Studio MCP button disappearing alongside third-party extensions such as Gemini Voyager (#19).** Button injection now targets visible AI Studio composers with automatic self-healing relocation, and multi-account `/u/<n>/` URLs are now supported.
+
 ### v0.3.4 (2026-12-19)
 
 - **Added dual-architecture compatibility for Gemini's rolled-out React/Lexical capsule UI alongside the legacy Angular/Quill UI (#11).** On rolled-out Gemini pages, the 32px **MCP** button now mounts inline next to the left `+` control, pending chips stack cleanly above the 3-column composer grid, Lexical paste/clear operations verify exact draft preservation without cross-chat leakage or duplicate retries, and user result bubbles fold non-destructively in a React-safe way while preserving late content and mixed prompt order.
 - **Added capsule-scoped adaptive reconcile timing and sanitized diagnostics for large multi-chip flushes (#11).** Large multi-chip payloads in Gemini capsule Task mode now receive an adaptive Lexical reconciliation window (450–1800 ms, 15 ms polling) without changing the shared 240 ms default, eliminating false flush failures while keeping failure diagnostics strictly structural with zero user/tool text.
-
-### v0.3.3 (2026-12-16)
-
-- **Fixed multi-line array/object JSON parameters being dropped (#16) and prevented code snippets from misfiring.** When a model pretty-prints structured parameters such as `items` across multiple lines (with or without a trailing comma), the extension now preserves native arrays/objects across all supported sites and keeps them intact in **View Raw** instead of dropping the field and hitting `missing required field` errors. At the same time, JSON arrays and JS/TS code blocks that quote or wrap `function_call_start` examples are strictly rejected so code snippets never render or auto-run as live tool cards.
-- **Added Gemini self-healing for drifted `{"type": "function_call"}` blocks (including missing prefixes, missing `function_call_end`, and multi-block replies).** When Gemini emits pseudo-JSONL `function_call` + `parameter` blocks instead of `function_call_start`, drops a unique enabled server prefix (such as `read_files` / `run_shell`), or outputs multiple drifted blocks in one reply, the extension never executes the malformed JSON and instead offers a single inline retry hint (or automatically re-sends full MCP instructions once under full automation).
 
 > For earlier releases, see the [full changelog (CHANGELOG.en.md)](CHANGELOG.en.md); for deep customization, see [CUSTOMIZATIONS.en.md](CUSTOMIZATIONS.en.md).
 

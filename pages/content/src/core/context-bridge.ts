@@ -10,7 +10,7 @@
  * and automatic message validation.
  */
 
-import { isRecoverableToolErrorMeta } from '@extension/shared';
+import { isRecoverableToolErrorMeta, summarizeBridgeMessageForLogging } from '@extension/shared';
 import { eventBus } from '../events/event-bus';
 import type { EventMap } from '../events/event-types';
 import type { 
@@ -222,7 +222,7 @@ class ContextBridge {
   ): boolean {
     try {
       if (this.config.enableLogging) {
-        logger.debug('[ContextBridge] Received Chrome message:', message, 'from:', sender);
+        logger.debug('[ContextBridge] Received Chrome message:', summarizeBridgeMessageForLogging(message), 'from:', sender?.tab?.id ?? sender?.url ?? 'extension');
       }
 
       // Validate message structure
@@ -265,7 +265,7 @@ class ContextBridge {
 
       // Log the processed message for debugging
       if (this.config.enableLogging) {
-        logger.debug('[ContextBridge] Processed ContextMessage:', contextMessage);
+        logger.debug('[ContextBridge] Processed ContextMessage:', summarizeBridgeMessageForLogging(contextMessage));
       }
 
       // Emit to local event bus
@@ -426,7 +426,7 @@ class ContextBridge {
     };
 
     if (this.config.enableLogging) {
-      logger.debug('[ContextBridge] Sending message:', message, 'to:', target);
+      logger.debug('[ContextBridge] Sending message:', summarizeBridgeMessageForLogging(message), 'to:', target);
     }
 
     return new Promise((resolve, reject) => {
@@ -477,7 +477,18 @@ class ContextBridge {
                 if (response.errorMeta) error.toolErrorMeta = response.errorMeta;
                 reject(error);
               } else {
-                resolve(response.payload !== undefined ? response.payload : response);
+                const resolved = response.payload !== undefined ? response.payload : response;
+                if (
+                  Array.isArray(response.imageSanitizationErrors) &&
+                  resolved &&
+                  typeof resolved === 'object' &&
+                  !Array.isArray(resolved) &&
+                  !('imageSanitizationErrors' in resolved)
+                ) {
+                  resolve({ ...resolved, imageSanitizationErrors: response.imageSanitizationErrors });
+                } else {
+                  resolve(resolved);
+                }
               }
             } else {
               // No response but no error either - this might be normal for some message types
@@ -576,7 +587,7 @@ class ContextBridge {
     };
 
     if (this.config.enableLogging) {
-      logger.debug('[ContextBridge] Broadcasting message:', message);
+      logger.debug('[ContextBridge] Broadcasting message:', summarizeBridgeMessageForLogging(message));
     }
 
     try {

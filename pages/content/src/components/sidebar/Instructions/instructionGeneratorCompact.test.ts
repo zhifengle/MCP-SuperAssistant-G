@@ -1234,3 +1234,30 @@ test('compact instructions prohibit calling host-native tools via JSONL within 3
     }
   }
 });
+
+test('buildWebCodexFileEditGuidance emits dynamic image inspection rule only when call_runtime_tool is advertised', () => {
+  const withAll = buildWebCodexFileEditGuidance([
+    { name: 'mcp__webcodex__call_runtime_tool', schema: '{}' },
+    { name: 'mcp__webcodex__run_shell', schema: '{}' },
+    { name: 'mcp__webcodex__read_files', schema: '{}' },
+  ]);
+  const imgLine = withAll.split('\n').find(line => line.includes('PNG/JPG/WebP:')) ?? '';
+  assert.ok(imgLine.includes('mcp__webcodex__call_runtime_tool'), `expected dynamic call_runtime_tool on image line: ${imgLine}`);
+  assert.ok(imgLine.includes('inspect_project_artifact(action:"image")'), `expected action:image on image line: ${imgLine}`);
+  assert.ok(imgLine.includes('mcp__webcodex__run_shell'), `expected dynamic run_shell on image line: ${imgLine}`);
+  assert.ok(imgLine.includes('mcp__webcodex__read_files'), `expected dynamic read_files on image line: ${imgLine}`);
+
+  const runtimeOnly = buildWebCodexFileEditGuidance([
+    { name: 'wc.call_runtime_tool', schema: '{}' },
+    { name: 'webcodex.call_runtime_tool', schema: '{}' },
+  ]);
+  assert.ok(runtimeOnly.includes('webcodex.call_runtime_tool'));
+  assert.ok(!runtimeOnly.includes('run_shell'));
+  assert.ok(!runtimeOnly.includes('read_files'));
+
+  const withoutRuntime = buildWebCodexFileEditGuidance([
+    { name: 'webcodex.run_shell', schema: '{}' },
+    { name: 'webcodex.read_files', schema: '{}' },
+  ]);
+  assert.ok(!withoutRuntime.includes('inspect_project_artifact'));
+});

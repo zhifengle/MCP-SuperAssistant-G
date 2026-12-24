@@ -1,4 +1,6 @@
 import { CONFIG } from '../core/config';
+import { extractResultAttachments, type ExtractedImageAttachment } from '../../../services/resultAttachments';
+import { resultAttachmentAuthority } from '../../../services/resultAttachmentAuthority';
 import { formatToolCallError } from './toolCallError';
 import { safelySetContent, scheduleWork } from '../utils/index';
 import { storeExecutedFunction, generateContentSignature } from '../mcpexecute/storage';
@@ -987,6 +989,7 @@ const attachResultAsFile = async (
   button: HTMLButtonElement,
   iconSpan: HTMLElement | null,
   skipAutoInsertCheck: boolean = false,
+  suppressDirectTextInsert: boolean = false,
 ): Promise<{ success: boolean; message: string | null }> => {
   // Early validation for better performance
   if (!adapter) {
@@ -1084,6 +1087,11 @@ const attachResultAsFile = async (
           confirmationText = `File attached successfully: ${fileName}`;
           setButtonState(t('card.attached'), 'attach-success', true);
 
+          if (suppressDirectTextInsert) {
+            resetButtonState();
+            return { success: true, message: confirmationText };
+          }
+
           // Insert the confirmation text into the input field
           if (typeof adapter.insertText === 'function') {
             try {
@@ -1162,6 +1170,11 @@ const attachResultAsFile = async (
         // This is optimistic handling for better UX
         confirmationText = `File attachment initiated: ${fileName}`;
         setButtonState(t('card.attached'), 'attach-success', true);
+
+        if (suppressDirectTextInsert) {
+          resetButtonState();
+          return { success: true, message: confirmationText };
+        }
 
         // Insert the confirmation text into the input field
         if (typeof adapter.insertText === 'function') {
@@ -1323,6 +1336,14 @@ const attachResultAsFile = async (
  * @param success Whether the execution was successful
  * @param result Result or error message
  */
+const panelAttachmentCleanup = new WeakMap<HTMLDivElement, () => void>();
+
+const formatAttachmentBytes = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+};
+
 export const displayResult = (
   resultsPanel: HTMLDivElement,
   loadingIndicator: HTMLDivElement,
@@ -1389,6 +1410,13 @@ export const displayResult = (
 
     return errorMessage;
   };
+
+  // Clean up previous attachment previews and object URLs
+  const prevCleanup = panelAttachmentCleanup.get(resultsPanel);
+  if (prevCleanup) {
+    prevCleanup();
+    panelAttachmentCleanup.delete(resultsPanel);
+  }
 
   // Clean up previous results
   cleanupPreviousResults();
@@ -1469,19 +1497,16 @@ export const displayResult = (
       className: 'function-result-success',
     });
 
-    // Raw text: used verbatim for insert/attach/copy and the <function_result> wrapper (contract).
-    if (typeof result === 'object' && result !== null) {
-      if (result.content && Array.isArray(result.content)) {
-        const textParts = result.content
-          .filter((item: any) => item.type === 'text' && item.text)
-          .map((item: any) => item.text);
-        rawResultText = textParts.length > 0 ? textParts.join('\n') : JSON.stringify(result, null, 2);
-      } else {
-        rawResultText = JSON.stringify(result, null, 2);
-      }
-    } else {
-      rawResultText = String(result);
-    }
+    // Unpack MCP text + ImageContent safely (never JSON.stringify results containing images).
+    const extracted = extractResultAttachments(result);
+    rawResultText = extracted.text;
+    const hostBlock = resultsPanel.closest<HTMLElement>('.function-block');
+    const cardId =
+      hostBlock?.getAttribute('data-block-id') ||
+      hostBlock?.id ||
+      resultsPanel.getAttribute('data-block-id') ||
+      resultsPanel.id ||
+      undefined;
 
     // Display text: pretty-print when the raw text itself is JSON.
     let displayText = rawResultText;
@@ -1513,6 +1538,189 @@ export const displayResult = (
         showAll.remove();
       };
       resultContent.appendChild(showAll);
+    }
+
+    // Render image attachment thumbnails, metadata, and sanitization errors
+    if (extracted.hasImageContent) {
+      const attachmentSection = createOptimizedElement('div', {
+        className: 'mcp-image-attachments',
+      }) as HTMLDivElement;
+      const objectUrls: string[] = [];
+      const cardFilesByName = new Map<string, File>();
+
+      if (extracted.attachments.length > 0) {
+        const grid = createOptimizedElement('div', {
+          className: 'mcp-image-attachments-grid',
+        });
+        for (const att of extracted.attachments) {
+          cardFilesByName.set(att.name, att.file);
+          const card = createOptimizedElement('div', {
+            className: 'mcp-image-attachment-card',
+          });
+          const img = createOptimizedElement('img', {
+            className: 'mcp-image-attachment-thumb',
+            attributes: {
+              'data-mcp-extension-image': '1',
+              alt: att.name,
+              loading: 'lazy',
+            },
+          }) as HTMLImageElement;
+          if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+            const url = URL.createObjectURL(att.file);
+            objectUrls.push(url);
+            img.src = url;
+          }
+          const meta = createOptimizedElement('div', {
+            className: 'mcp-image-attachment-meta',
+          });
+          meta.appendChild(createOptimizedElement('div', {
+            className: 'mcp-image-attachment-name',
+            textContent: att.name,
+            attributes: { title: att.name },
+          }));
+          meta.appendChild(createOptimizedElement('div', {
+            className: 'mcp-image-attachment-detail',
+            textContent: `${att.mimeType} · ${formatAttachmentBytes(att.sizeBytes)}`,
+          }));
+          card.appendChild(img);
+          card.appendChild(meta);
+          grid.appendChild(card);
+        }
+        attachmentSection.appendChild(grid);
+      }
+
+      if (extracted.errors.length > 0) {
+        const errBox = createOptimizedElement('div', {
+          className: 'mcp-image-attachment-errors',
+        });
+        for (const err of extracted.errors) {
+          errBox.appendChild(createOptimizedElement('div', {
+            textContent: t('card.attachmentBlocked', { reason: `${err.reason}${err.mimeType ? ` (${err.mimeType})` : ''}` }),
+          }));
+        }
+        attachmentSection.appendChild(errBox);
+      }
+
+      const statusSlot = createOptimizedElement('div', {
+        className: 'mcp-image-attachment-status-slot',
+      });
+      attachmentSection.appendChild(statusSlot);
+      resultContent.appendChild(attachmentSection);
+
+      let disposed = false;
+      let disconnectObserver: MutationObserver | null = null;
+      const onAttachmentStatus = (evt: Event) => {
+        if (disposed || !resultsPanel.isConnected) return;
+        const d = (evt as CustomEvent).detail;
+        if (!d) return;
+        if (invocationId && d.invocationId && d.invocationId !== invocationId) return;
+        if (!invocationId && cardId && d.cardId && d.cardId !== cardId) return;
+        if (callId && d.callId && d.callId !== callId) return;
+        statusSlot.innerHTML = '';
+        if (d.status === 'attached') {
+          return;
+        }
+        const row = createOptimizedElement('div', {
+          className: 'mcp-image-attachment-status',
+        });
+        const labelKey = d.status === 'blocked' ? 'card.attachmentBlocked' : 'card.attachmentFailed';
+        row.appendChild(createOptimizedElement('span', {
+          textContent: t(labelKey, { reason: String(d.error || d.status) }),
+        }));
+        if (d.retryable && extracted.files.length > 0) {
+          const retryBtn = createOptimizedElement('button', {
+            className: 'mcp-image-attachment-retry-btn',
+            attributes: { type: 'button' },
+            textContent: t('card.retryAttachments'),
+          }) as HTMLButtonElement;
+          let failedFiles: File[] = [];
+          const hasExplicitItems = Array.isArray(d.failedItems) && d.failedItems.length > 0;
+          const hasExplicitNames = Array.isArray(d.failedNames) && d.failedNames.length > 0;
+          const hasExplicitFilter = hasExplicitItems || hasExplicitNames;
+          if (hasExplicitItems) {
+            for (const item of d.failedItems as Array<{ index?: number; originalName?: string; targetName?: string }>) {
+              const baseFile =
+                (typeof item.index === 'number' && item.index >= 0 && item.index < extracted.files.length
+                  ? extracted.files[item.index]
+                  : undefined) ??
+                (item.originalName ? cardFilesByName.get(item.originalName) : undefined) ??
+                (item.targetName ? cardFilesByName.get(item.targetName) : undefined);
+              if (!baseFile) continue;
+              const targetName = item.targetName && item.targetName.trim() ? item.targetName : baseFile.name;
+              failedFiles.push(
+                targetName !== baseFile.name
+                  ? new File([baseFile], targetName, { type: baseFile.type, lastModified: baseFile.lastModified })
+                  : baseFile,
+              );
+            }
+          }
+          if (failedFiles.length === 0 && hasExplicitNames) {
+            failedFiles = d.failedNames
+              .map((n: string) => cardFilesByName.get(n))
+              .filter((f: File | undefined): f is File => Boolean(f));
+          }
+          if (failedFiles.length === 0 && !hasExplicitFilter) {
+            failedFiles = [...extracted.files];
+          }
+          if (failedFiles.length === 0 && hasExplicitFilter) {
+            retryBtn.disabled = true;
+            retryBtn.setAttribute('data-mapping-error', '1');
+            row.appendChild(createOptimizedElement('span', {
+              className: 'mcp-image-attachment-mapping-error',
+              textContent: ' (attachment retry mapping unresolved)',
+            }));
+          }
+          retryBtn.onclick = () => {
+            if (disposed || !resultsPanel.isConnected || failedFiles.length === 0) return;
+            retryBtn.disabled = true;
+            retryBtn.textContent = t('card.retryingAttachments');
+            const retryDetail = {
+              callId,
+              cardId,
+              functionName,
+              invocationId,
+              originHref: delivery?.originHref,
+              turnSessionId: delivery?.turnSessionId,
+              attachmentCount: failedFiles.length,
+              attachmentNames: failedFiles.map((f: File) => f.name),
+            };
+            resultAttachmentAuthority.bind(retryDetail, failedFiles);
+            document.dispatchEvent(new CustomEvent('mcp:retry-attachments', { detail: retryDetail }));
+          };
+          row.appendChild(retryBtn);
+        } else if (d.status === 'retrying') {
+          const busyBtn = createOptimizedElement('button', {
+            className: 'mcp-image-attachment-retry-btn',
+            attributes: { type: 'button', disabled: 'true' },
+            textContent: t('card.retryingAttachments'),
+          }) as HTMLButtonElement;
+          row.appendChild(busyBtn);
+        }
+        statusSlot.appendChild(row);
+      };
+
+      document.addEventListener('mcp:attachment-status', onAttachmentStatus);
+      const cleanupAttachments = () => {
+        if (disposed) return;
+        disposed = true;
+        document.removeEventListener('mcp:attachment-status', onAttachmentStatus);
+        disconnectObserver?.disconnect();
+        disconnectObserver = null;
+        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          for (const url of objectUrls) {
+            try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+          }
+        }
+        objectUrls.length = 0;
+        cardFilesByName.clear();
+      };
+      panelAttachmentCleanup.set(resultsPanel, cleanupAttachments);
+      if (typeof MutationObserver === 'function' && resultsPanel.parentNode) {
+        disconnectObserver = new MutationObserver(() => {
+          if (!resultsPanel.isConnected) cleanupAttachments();
+        });
+        disconnectObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
+      }
     }
 
     // Add result to panel
@@ -1769,13 +1977,41 @@ export const displayResult = (
         }) as HTMLButtonElement,
       };
 
-      attachResultAsFile(adapter, functionName, callId, rawResultText, fakeElements.button, null, true) // Set to true to prevent double attachment
+      attachResultAsFile(adapter, functionName, callId, rawResultText, fakeElements.button, null, true, extracted.files.length > 0 || extracted.errors.length > 0) // Suppress direct text insert when AutomationService handles mixed image + text
         .then(async ({ success, message }) => {
           if (success && message) {
             logger.debug(`Auto-attached file successfully: ${message}`);
 
-            // Insert the auto-attachment confirmation text
-            if (typeof adapter.insertText === 'function') {
+            // When MCP result also contains native ImageContent or image errors, route confirmation
+            // + image attachments through AutomationService so images are mounted and gated together.
+            if (extracted.files.length > 0 || extracted.errors.length > 0) {
+              const longEventDetail = {
+                result: message,
+                callId,
+                cardId,
+                functionName,
+                isFileAttachment: false,
+                fileName: '',
+                skipAutoInsertCheck: false,
+                provenance,
+                invocationId,
+                originHref: delivery?.originHref,
+                turnSessionId: delivery?.turnSessionId,
+                ...(extracted.attachments.length > 0
+                  ? {
+                      attachmentCount: extracted.attachments.length,
+                      attachmentNames: extracted.attachments.map((a: ExtractedImageAttachment) => a.name),
+                    }
+                  : {}),
+                ...(extracted.errors.length > 0 ? { imageSanitizationErrors: extracted.errors } : {}),
+              };
+              if (extracted.files.length > 0) {
+                resultAttachmentAuthority.bind(longEventDetail, extracted.files);
+              }
+              scheduleWork(() => {
+                document.dispatchEvent(new CustomEvent('mcp:tool-execution-complete', { detail: longEventDetail }));
+              });
+            } else if (typeof adapter.insertText === 'function') {
               try {
                 await adapter.insertText(message);
                 logger.debug('Auto-attachment confirmation text inserted successfully');
@@ -1838,20 +2074,33 @@ export const displayResult = (
       // Dispatch event for normal-sized results
       const wrappedResult = `<function_result call_id="${callId}">\n${rawResultText}\n</function_result>`;
 
+      const eventDetail = {
+        result: wrappedResult,
+        callId,
+        cardId,
+        functionName,
+        skipAutoInsertCheck: false,
+        provenance,
+        invocationId,
+        originHref: delivery?.originHref,
+        turnSessionId: delivery?.turnSessionId,
+        ...(extracted.attachments.length > 0
+          ? {
+              attachmentCount: extracted.attachments.length,
+              attachmentNames: extracted.attachments.map((a: ExtractedImageAttachment) => a.name),
+            }
+          : {}),
+        ...(extracted.errors.length > 0 ? { imageSanitizationErrors: extracted.errors } : {}),
+      };
+      if (extracted.files.length > 0) {
+        resultAttachmentAuthority.bind(eventDetail, extracted.files);
+      }
+
       // Dispatch event - delays are handled by automation service
       scheduleWork(() => {
         document.dispatchEvent(
           new CustomEvent('mcp:tool-execution-complete', {
-            detail: {
-              result: wrappedResult,
-              callId,
-              functionName,
-              skipAutoInsertCheck: false,
-              provenance,
-              invocationId,
-              originHref: delivery?.originHref,
-              turnSessionId: delivery?.turnSessionId,
-            },
+            detail: eventDetail,
           }),
         );
       });
