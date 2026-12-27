@@ -4,6 +4,7 @@
 
 import { CONFIG } from '../core/config';
 import { renderedFunctionBlocks } from '../renderer/functionBlock';
+import { createVisibilityAwareInterval } from '../../../utils/lifecycle';
 import { createLogger } from '@extension/shared/lib/logger';
 
 /**
@@ -1266,11 +1267,13 @@ export function startThemeMonitoring(): void {
       }
     };
 
-    const intervalId = setInterval(checkCssVariables, 5000);
+    const stopInterval = createVisibilityAwareInterval(checkCssVariables, 5000, {
+      runOnVisible: true,
+    });
 
     (window as any)._themeVariableWatcher = {
       element: themeVariableWatcher,
-      intervalId,
+      stopInterval,
     };
   }
 
@@ -1317,7 +1320,9 @@ export function stopThemeMonitoring(): void {
   // Clean up CSS variable watcher
   const variableWatcher = (window as any)._themeVariableWatcher;
   if (variableWatcher) {
-    if (variableWatcher.intervalId !== undefined) {
+    if (typeof variableWatcher.stopInterval === 'function') {
+      variableWatcher.stopInterval();
+    } else if (variableWatcher.intervalId !== undefined) {
       clearInterval(variableWatcher.intervalId);
     }
     variableWatcher.observer?.disconnect();

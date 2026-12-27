@@ -9,6 +9,7 @@ import { instructionsState } from '../sidebar/Instructions/InstructionManager';
 import { generateInstructionReminder } from '../sidebar/Instructions/instructionGeneratorCompact';
 import { useToolStore } from '../../stores/tool.store';
 import { AutomationService } from '../../services/automation.service';
+import { createVisibilityAwareInterval } from '../../utils/lifecycle';
 import { createLogger } from '@extension/shared/lib/logger';
 
 
@@ -847,13 +848,15 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
       }
     };
 
-    // Check initially and periodically
+    // Check initially and periodically while tab is visible
     checkSidebarVisibility();
-    const intervalId = setInterval(checkSidebarVisibility, 1000);
+    const stopVisibilityPoll = createVisibilityAwareInterval(checkSidebarVisibility, 1000, {
+      runOnVisible: true,
+    });
 
     return () => {
       window.removeEventListener('ui:sidebar-toggle' as any, handleSidebarVisibilityChange);
-      clearInterval(intervalId);
+      stopVisibilityPoll();
     };
   }, []);
 

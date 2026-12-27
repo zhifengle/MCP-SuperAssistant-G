@@ -6,6 +6,7 @@
  */
 
 import { eventBus } from '../events/event-bus';
+import { createVisibilityAwareInterval } from '../utils/lifecycle';
 import { createLogger } from '@extension/shared/lib/logger';
 
 
@@ -39,7 +40,7 @@ class PerformanceMonitor {
   private memorySnapshots: MemoryUsage[] = [];
   private maxMeasurements = 1000;
   private slowThreshold = 1000; // 1 second
-  private memoryCheckInterval?: NodeJS.Timeout;
+  private stopMemoryCheck?: () => void;
   private performanceObserver?: PerformanceObserver;
 
   /**
@@ -101,9 +102,13 @@ class PerformanceMonitor {
    */
   private setupMemoryMonitoring(): void {
     if (typeof performance !== 'undefined' && 'memory' in performance) {
-      this.memoryCheckInterval = setInterval(() => {
-        this.captureMemorySnapshot();
-      }, 30000); // Every 30 seconds
+      this.stopMemoryCheck = createVisibilityAwareInterval(
+        () => {
+          this.captureMemorySnapshot();
+        },
+        30000,
+        { runOnVisible: false },
+      ); // Every 30 seconds while tab is visible
     }
   }
 
@@ -362,8 +367,9 @@ class PerformanceMonitor {
    * Cleanup performance monitor
    */
   cleanup(): void {
-    if (this.memoryCheckInterval) {
-      clearInterval(this.memoryCheckInterval);
+    if (this.stopMemoryCheck) {
+      this.stopMemoryCheck();
+      this.stopMemoryCheck = undefined;
     }
 
     if (this.performanceObserver) {

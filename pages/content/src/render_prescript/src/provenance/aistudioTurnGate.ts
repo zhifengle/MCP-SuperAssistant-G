@@ -145,7 +145,6 @@ let nextEpoch = 1;
 let sessionGeneration = 0;
 let lastObservedPath = '';
 let migratedPlaygroundTurn: { fromHref: string; toHref: string } | null = null;
-let urlPollTimer: number | null = null;
 let bindObserver: MutationObserver | null = null;
 let unsubSpaRoute: (() => void) | null = null;
 /**
@@ -907,9 +906,6 @@ export const initializeAistudioTurnGate = (): void => {
       onNavigation();
     });
   }
-  // pushState cannot be wrapped from an isolated world; a low-frequency poll is only a fallback.
-  // Every renderer/effect check also compares the URL synchronously.
-  urlPollTimer = window.setInterval(onNavigation, 400);
   logger.debug('AI Studio turn gate initialized');
 };
 
@@ -1299,10 +1295,6 @@ export const __resetAistudioTurnGateForTests = (): void => {
     window.removeEventListener('popstate', onNavigation);
     window.removeEventListener('hashchange', onNavigation);
     navigationListenersAttached = false;
-  }
-  if (urlPollTimer !== null) {
-    window.clearInterval(urlPollTimer);
-    urlPollTimer = null;
   }
   unsubSpaRoute?.();
   unsubSpaRoute = null;

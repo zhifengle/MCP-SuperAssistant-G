@@ -1,4 +1,5 @@
 import { CONFIG } from '../core/config';
+import { subscribeBodyChildList } from '../../../utils/lifecycle';
 import { extractResultAttachments, type ExtractedImageAttachment } from '../../../services/resultAttachments';
 import { resultAttachmentAuthority } from '../../../services/resultAttachmentAuthority';
 import { formatToolCallError } from './toolCallError';
@@ -1348,40 +1349,32 @@ const attachResultAsFile = async (
  * @param result Result or error message
  */
 const panelAttachmentCleanup = new WeakMap<HTMLDivElement, () => void>();
-// Single shared disconnect observer across all attachment panels (avoids O(N) document.body subtree observers).
+// Single shared disconnect subscription across all attachment panels via the shared body childList hub.
 const activeAttachmentPanels = new Map<HTMLDivElement, () => void>();
-let sharedAttachmentDisconnectObserver: MutationObserver | null = null;
+let unsubscribeAttachmentDisconnect: (() => void) | null = null;
 
 const stopSharedAttachmentObserverIfIdle = (): void => {
-  if (activeAttachmentPanels.size === 0 && sharedAttachmentDisconnectObserver) {
-    sharedAttachmentDisconnectObserver.disconnect();
-    sharedAttachmentDisconnectObserver = null;
+  if (activeAttachmentPanels.size === 0 && unsubscribeAttachmentDisconnect) {
+    unsubscribeAttachmentDisconnect();
+    unsubscribeAttachmentDisconnect = null;
   }
 };
 
 const trackAttachmentPanelDisconnect = (panel: HTMLDivElement, cleanup: () => void): void => {
   activeAttachmentPanels.set(panel, cleanup);
-  if (sharedAttachmentDisconnectObserver || typeof MutationObserver !== 'function') return;
-  const root = document.body || document.documentElement;
-  if (!root) return;
-  sharedAttachmentDisconnectObserver = new MutationObserver(mutations => {
-    let hasRemovals = false;
-    for (const m of mutations) {
-      if (m.removedNodes.length > 0) {
-        hasRemovals = true;
-        break;
+  if (unsubscribeAttachmentDisconnect) return;
+  unsubscribeAttachmentDisconnect = subscribeBodyChildList(
+    () => {
+      for (const [trackedPanel, trackedCleanup] of Array.from(activeAttachmentPanels.entries())) {
+        if (!trackedPanel.isConnected) {
+          activeAttachmentPanels.delete(trackedPanel);
+          trackedCleanup();
+        }
       }
-    }
-    if (!hasRemovals) return;
-    for (const [trackedPanel, trackedCleanup] of Array.from(activeAttachmentPanels.entries())) {
-      if (!trackedPanel.isConnected) {
-        activeAttachmentPanels.delete(trackedPanel);
-        trackedCleanup();
-      }
-    }
-    stopSharedAttachmentObserverIfIdle();
-  });
-  sharedAttachmentDisconnectObserver.observe(root, { childList: true, subtree: true });
+      stopSharedAttachmentObserverIfIdle();
+    },
+    { requireRemovals: true },
+  );
 };
 
 const untrackAttachmentPanelDisconnect = (panel: HTMLDivElement): void => {

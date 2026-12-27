@@ -36,14 +36,17 @@ import { initializeAllServices, cleanupAllServices } from './services';
 import { receiveCapture } from './services/capture-receiver';
 import { createLogger } from '@extension/shared/lib/logger';
 import { isGeminiUsageLocation } from './utils/gemini-usage';
+import { createVisibilityAwareInterval } from './utils/lifecycle';
 
 // Add this as a global recovery mechanism for the sidebar
 
 const logger = createLogger('content_script');
+let stopSidebarRecovery: (() => void) | null = null;
 
 function setupSidebarRecovery(): void {
-  // Watch for the case where push mode is enabled but sidebar isn't visible
-  setInterval(() => { // lives as long as the page; no cleanup needed
+  if (stopSidebarRecovery) return;
+  // Watch for the case where push mode is enabled but sidebar isn't visible (paused while tab is hidden)
+  stopSidebarRecovery = createVisibilityAwareInterval(() => {
     try {
       // Gemini Usage is not a chat surface; never force the sidebar onto it.
       if (isGeminiUsageLocation()) return;
@@ -91,7 +94,7 @@ function setupSidebarRecovery(): void {
     } catch (error) {
       logger.error('[SidebarRecovery] Error:', error);
     }
-  }, 1000); // Check every second
+  }, 1000, { runOnVisible: true }); // Check every second while visible
 
   logMessage('[SidebarRecovery] Sidebar recovery mechanism set up');
 }
@@ -485,6 +488,11 @@ window.addEventListener('beforeunload', async () => {
   logMessage('Page unloading - starting comprehensive cleanup...');
   
   try {
+    if (stopSidebarRecovery) {
+      stopSidebarRecovery();
+      stopSidebarRecovery = null;
+    }
+
     // Cleanup all services first
     await cleanupAllServices();
     

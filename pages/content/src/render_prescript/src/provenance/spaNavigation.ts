@@ -5,6 +5,8 @@
  * Lightweight, shared SPA route-change and user-navigation intent tracker.
  */
 
+import { createVisibilityAwareInterval, subscribeBodyChildList } from "../../../utils/lifecycle";
+
 export type SpaRouteEventKind = "push" | "replace" | "popstate" | "hashchange" | "check";
 
 type RouteListener = (kind: SpaRouteEventKind) => void;
@@ -17,7 +19,8 @@ const getCurrentPathWithSearch = (): string =>
 
 const listeners = new Set<RouteListener>();
 let trackingInstalled = false;
-let domObserver: MutationObserver | null = null;
+let unsubscribeBodyDom: (() => void) | null = null;
+let stopFallbackPoll: (() => void) | null = null;
 let lastObservedPath = "";
 
 interface UserNavIntent {
@@ -621,17 +624,18 @@ export const ensureSpaNavigationTracking = (): void => {
 
   lastObservedPath = getCurrentPathWithSearch();
 
-  if (typeof MutationObserver !== "undefined") {
-    const root = document.documentElement || document.body;
-    if (root) {
-      domObserver = new MutationObserver(() => {
-        checkPathChanged();
-      });
-      domObserver.observe(root, { childList: true, subtree: true });
-    }
+  if (!unsubscribeBodyDom) {
+    unsubscribeBodyDom = subscribeBodyChildList(() => {
+      checkPathChanged();
+    });
   }
 
-  window.setInterval(checkPathChanged, 150);
+  if (!stopFallbackPoll) {
+    stopFallbackPoll = createVisibilityAwareInterval(checkPathChanged, 150, {
+      hiddenIntervalMs: 1000,
+      runOnVisible: true,
+    });
+  }
 };
 
 export const registerSpaRouteListener = (listener: RouteListener): (() => void) => {

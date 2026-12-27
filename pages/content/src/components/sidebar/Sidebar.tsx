@@ -10,6 +10,7 @@ import InstructionManager from './Instructions/InstructionManager';
 import Settings from './Settings/Settings';
 import { useMcpCommunication } from '@src/hooks/useMcpCommunication';
 import { logMessage } from '@src/utils/helpers';
+import { createVisibilityAwareInterval } from '@src/utils/lifecycle';
 import { eventBus } from '@src/events/event-bus';
 import { Typography, ResizeHandle, Icon, Button } from './ui';
 import { cn } from '@src/lib/utils';
@@ -166,16 +167,16 @@ const Sidebar: React.FC<SidebarProps> = ({ initialPreferences }) => {
     // Initial check
     checkActiveSidebarManager();
     
-    // Periodic monitoring to detect if reference gets lost
-    const monitorInterval = setInterval(() => {
+    // Periodic monitoring to detect if reference gets lost (paused while tab is hidden)
+    const stopMonitor = createVisibilityAwareInterval(() => {
       const available = checkActiveSidebarManager();
       if (!available) {
         logMessage('[Sidebar] WARNING: activeSidebarManager reference lost - this may cause push mode issues');
       }
-    }, 2000); // Check every 2 seconds
+    }, 2000, { runOnVisible: true });
 
     return () => {
-      clearInterval(monitorInterval);
+      stopMonitor();
     };
   }, []);
 
