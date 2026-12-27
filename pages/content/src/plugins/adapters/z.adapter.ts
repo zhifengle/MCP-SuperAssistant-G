@@ -1235,7 +1235,7 @@ export class ZAdapter extends BaseAdapterPlugin {
 
         // Update preferences through store
         if (context.stores.ui?.updatePreferences) {
-          context.stores.ui.updatePreferences({ autoSubmit: enabled });
+          context.stores.ui.updatePreferences({ autoInsert: enabled });
         }
 
         stateManager.updateUI();

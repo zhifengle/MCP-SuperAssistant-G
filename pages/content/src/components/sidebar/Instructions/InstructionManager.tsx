@@ -303,33 +303,17 @@ const InstructionManager: React.FC<InstructionManagerProps> = ({ adapter, tools 
   useEffect(() => {
     if (previousEnabledCount !== enabledTools.length) {
       setPreviousEnabledCount(enabledTools.length);
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
         forceInstructionUpdate();
       }, 50);
+      return () => clearTimeout(timerId);
     }
+    return undefined;
   }, [enabledTools.length, previousEnabledCount, forceInstructionUpdate]);
 
   useEffect(() => {
     logMessage(`[InstructionManager] Instructions updated (${instructions.length} chars)`);
   }, [instructions]);
-
-  useEffect(() => {
-    const checkAndUpdateInstructions = () => {
-      if (tools.length > 0) {
-        const newInstructions = generateCurrentInstructions();
-        if (newInstructions !== instructions) {
-          logMessage('[InstructionManager] Detected tool enablement change, updating instructions');
-          setInstructions(newInstructions);
-          instructionsState.setInstructions(newInstructions);
-        }
-      }
-    };
-
-    const timeoutId = setInterval(checkAndUpdateInstructions, 500);
-    return () => {
-      clearInterval(timeoutId);
-    };
-  }, [tools.length, generateCurrentInstructions, instructions]);
 
   useEffect(() => {
     if (instructionsState.updating) {

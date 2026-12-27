@@ -18,6 +18,7 @@ const getCurrentPathWithSearch = (): string =>
 const listeners = new Set<RouteListener>();
 let trackingInstalled = false;
 let domObserver: MutationObserver | null = null;
+let lastObservedPath = "";
 
 interface UserNavIntent {
   at: number;
@@ -393,6 +394,7 @@ const isExplicitNavigationElement = (target: Element, event?: MouseEvent | Keybo
 };
 
 const notifyListeners = (kind: SpaRouteEventKind): void => {
+  lastObservedPath = getCurrentPathWithSearch();
   for (const listener of Array.from(listeners)) {
     try {
       listener(kind);
@@ -400,6 +402,14 @@ const notifyListeners = (kind: SpaRouteEventKind): void => {
       // Keep other route listeners running.
     }
   }
+};
+
+const checkPathChanged = (): void => {
+  if (listeners.size === 0) return;
+  const current = getCurrentPathWithSearch();
+  if (current === lastObservedPath) return;
+  lastObservedPath = current;
+  notifyListeners("check");
 };
 
 const doesActiveClickAllowDestination = (state: ActiveClickState, observedToPath: string): boolean =>
@@ -609,17 +619,19 @@ export const ensureSpaNavigationTracking = (): void => {
     }
   }
 
+  lastObservedPath = getCurrentPathWithSearch();
+
   if (typeof MutationObserver !== "undefined") {
     const root = document.documentElement || document.body;
     if (root) {
       domObserver = new MutationObserver(() => {
-        notifyListeners("check");
+        checkPathChanged();
       });
       domObserver.observe(root, { childList: true, subtree: true });
     }
   }
 
-  window.setInterval(() => notifyListeners("check"), 150);
+  window.setInterval(checkPathChanged, 150);
 };
 
 export const registerSpaRouteListener = (listener: RouteListener): (() => void) => {
@@ -710,5 +722,6 @@ export const wasExplicitNavRouteChange = (fromPath: string, toPath: string): boo
 export const resetSpaNavigationForTests = (): void => {
   lastUserNavClick = null;
   lastTraverseTransition = null;
+  lastObservedPath = getCurrentPathWithSearch();
   clearActiveClickState(activeClickState);
 };

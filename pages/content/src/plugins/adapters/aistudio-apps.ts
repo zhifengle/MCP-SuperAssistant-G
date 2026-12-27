@@ -242,38 +242,45 @@ export const waitForAistudioAppsIdle = (
     const checkInterval = 150;
 
     const intervalId = setInterval(() => {
-      elapsed += checkInterval;
-      if (canProceed && !canProceed()) {
-        clearInterval(intervalId);
-        resolve(false);
-        return;
-      }
-      const curHref = window.location.href;
-      if (curHref !== startHref) {
-        if (isFirstTurnIdMigration(startHref, curHref)) {
-          startHref = curHref;
-        } else {
+      // An exception thrown from a polling callback must clear the interval and settle the
+      // promise; otherwise the 150ms poll keeps spinning forever and submitForm never returns.
+      try {
+        elapsed += checkInterval;
+        if (canProceed && !canProceed()) {
           clearInterval(intervalId);
           resolve(false);
           return;
         }
-      } else if (!isSameConversationContext(startHref, curHref, startSessionId)) {
-        clearInterval(intervalId);
-        resolve(false);
-        return;
-      }
-      const curInput = findAistudioAppsInput();
-      if (!curInput || normalizeAppsDraft(readAistudioAppsEditableText(curInput)) !== initialDraft) {
-        clearInterval(intervalId);
-        resolve(false);
-        return;
-      }
-      if (!hasAistudioAppsStopControl(getScope(curInput))) {
-        clearInterval(intervalId);
-        resolve(true);
-        return;
-      }
-      if (elapsed >= maxWaitTime) {
+        const curHref = window.location.href;
+        if (curHref !== startHref) {
+          if (isFirstTurnIdMigration(startHref, curHref)) {
+            startHref = curHref;
+          } else {
+            clearInterval(intervalId);
+            resolve(false);
+            return;
+          }
+        } else if (!isSameConversationContext(startHref, curHref, startSessionId)) {
+          clearInterval(intervalId);
+          resolve(false);
+          return;
+        }
+        const curInput = findAistudioAppsInput();
+        if (!curInput || normalizeAppsDraft(readAistudioAppsEditableText(curInput)) !== initialDraft) {
+          clearInterval(intervalId);
+          resolve(false);
+          return;
+        }
+        if (!hasAistudioAppsStopControl(getScope(curInput))) {
+          clearInterval(intervalId);
+          resolve(true);
+          return;
+        }
+        if (elapsed >= maxWaitTime) {
+          clearInterval(intervalId);
+          resolve(false);
+        }
+      } catch {
         clearInterval(intervalId);
         resolve(false);
       }
@@ -335,54 +342,61 @@ export const submitAistudioAppsInput = (
     const checkInterval = 150;
 
     const intervalId = setInterval(() => {
-      elapsed += checkInterval;
-      const result = tryClick();
-      if (result === 'clicked') {
-        clearInterval(intervalId);
-        resolve(true);
-        return;
-      }
-      if (result === 'aborted') {
+      // Never let a throwing poll callback leak the interval or leave submitForm pending forever
+      // (the caller would stay stuck at auto-submit while the 150ms timer kept firing).
+      try {
+        elapsed += checkInterval;
+        const result = tryClick();
+        if (result === 'clicked') {
+          clearInterval(intervalId);
+          resolve(true);
+          return;
+        }
+        if (result === 'aborted') {
+          clearInterval(intervalId);
+          resolve(false);
+          return;
+        }
+
+        if (elapsed >= maxWaitTime) {
+          clearInterval(intervalId);
+          if (!isContextIntact()) {
+            resolve(false);
+            return;
+          }
+          const scope = getScope();
+          if (hasAistudioAppsStopControl(scope)) {
+            resolve(false);
+            return;
+          }
+          const existingBtn = findAistudioAppsSendButton(scope);
+          if (existingBtn && !isAistudioAppsSendButtonEnabled(existingBtn)) {
+            resolve(false);
+            return;
+          }
+          notifyAistudioAppsSubmission(submissionKind === 'user' ? 'user' : 'adapter');
+          input.focus();
+          const isMac =
+            typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '');
+          for (const eventType of ['keydown', 'keypress', 'keyup'] as const) {
+            input.dispatchEvent(
+              new KeyboardEvent(eventType, {
+                key: 'Enter',
+                code: 'Enter',
+                keyCode: 13,
+                which: 13,
+                ctrlKey: !isMac,
+                metaKey: isMac,
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+          }
+          resolve(true);
+        }
+      } catch {
         clearInterval(intervalId);
         resolve(false);
-        return;
-      }
-
-      if (elapsed >= maxWaitTime) {
-        clearInterval(intervalId);
-        if (!isContextIntact()) {
-          resolve(false);
-          return;
-        }
-        const scope = getScope();
-        if (hasAistudioAppsStopControl(scope)) {
-          resolve(false);
-          return;
-        }
-        const existingBtn = findAistudioAppsSendButton(scope);
-        if (existingBtn && !isAistudioAppsSendButtonEnabled(existingBtn)) {
-          resolve(false);
-          return;
-        }
-        notifyAistudioAppsSubmission(submissionKind === 'user' ? 'user' : 'adapter');
-        input.focus();
-        const isMac =
-          typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '');
-        for (const eventType of ['keydown', 'keypress', 'keyup'] as const) {
-          input.dispatchEvent(
-            new KeyboardEvent(eventType, {
-              key: 'Enter',
-              code: 'Enter',
-              keyCode: 13,
-              which: 13,
-              ctrlKey: !isMac,
-              metaKey: isMac,
-              bubbles: true,
-              cancelable: true,
-            }),
-          );
-        }
-        resolve(true);
       }
     }, checkInterval);
   });

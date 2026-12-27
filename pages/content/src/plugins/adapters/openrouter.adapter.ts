@@ -1515,7 +1515,7 @@ export class OpenRouterAdapter extends BaseAdapterPlugin {
         context.logger.debug(`Setting Auto Insert ${enabled ? 'enabled' : 'disabled'}`);
 
         if (context.stores.ui?.updatePreferences) {
-          context.stores.ui.updatePreferences({ autoSubmit: enabled });
+          context.stores.ui.updatePreferences({ autoInsert: enabled });
         }
 
         stateManager.updateUI();

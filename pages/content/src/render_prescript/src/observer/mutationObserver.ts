@@ -16,6 +16,7 @@ import {
   abruptlyEndedStreams,
   completedStreams,
   cleanupStreamMonitoring,
+  pruneDetachedMonitors,
 } from './streamObserver';
 import { streamingContentLengths } from '../parser/index';
 import { isGeminiHost } from '../provenance/geminiTurnGate';
@@ -148,6 +149,36 @@ const isGeminiShorthandText = (text: string): boolean =>
  */
 export const checkForUnprocessedFunctionCalls = (): number => {
   let processedCount = 0;
+
+  // Release observers, timers, and caches for source nodes that left the DOM (e.g. SPA chat switch).
+  const detachedIds = pruneDetachedMonitors();
+  for (const blockId of detachedIds) {
+    const matchesBlock = (id: string): boolean => id === blockId || id.startsWith(`${blockId}-s`);
+    Array.from(renderedFunctionBlocks.keys())
+      .filter(matchesBlock)
+      .forEach(id => renderedFunctionBlocks.delete(id));
+    Array.from(streamingContentLengths.keys())
+      .filter(key => key.startsWith(`${blockId}-`))
+      .forEach(key => streamingContentLengths.delete(key));
+    Array.from(stalledStreams).filter(matchesBlock).forEach(id => stalledStreams.delete(id));
+    Array.from(stalledStreamRetryCount.keys())
+      .filter(matchesBlock)
+      .forEach(id => stalledStreamRetryCount.delete(id));
+    if (window._stalledStreams) {
+      Array.from(window._stalledStreams).filter(matchesBlock).forEach(id => window._stalledStreams!.delete(id));
+    }
+    if (window._stalledStreamRetryCount) {
+      Array.from(window._stalledStreamRetryCount.keys())
+        .filter(matchesBlock)
+        .forEach(id => window._stalledStreamRetryCount!.delete(id));
+    }
+    performanceCleanup.clearBlockCache(blockId);
+  }
+  for (const [cardId, cardEl] of Array.from(renderedFunctionBlocks.entries())) {
+    if (!cardEl.isConnected) {
+      renderedFunctionBlocks.delete(cardId);
+    }
+  }
 
   // Sites that swap a code block's element after hydration (ChatGPT renders a placeholder, then the
   // final data-code-block node) leave the first card behind with no source; the new node gets its own

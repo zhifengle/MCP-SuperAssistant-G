@@ -84,6 +84,16 @@ import { createLogger } from '@extension/shared/lib/logger';
 
 const logger = createLogger('AutomationService');
 
+/**
+ * Hard ceiling for holding a coalesced auto-submit on "active tool work" flags (exec-running card,
+ * __mcpExecPending, __mcpAutoExecScheduled, pending insert). Legitimate work settles within the
+ * 120s tool-call timeout + bridge/worker slack; a flag still set past this is stale (leftover card
+ * from an earlier turn, lost counter) and must not keep auto-submit rescheduling every 500ms forever.
+ */
+const ACTIVE_TOOL_WORK_HARD_CAP_MS = 150_000;
+/** Hard ceiling for a deferred AI Studio send watcher (250ms poll + container MutationObserver). */
+const DEFERRED_SUBMIT_HARD_CAP_MS = 180_000;
+
 let storeRefs: {
   getUserPreferences: (() => Promise<any>) | null;
   getCurrentAdapterState: (() => Promise<any>) | null;
@@ -210,6 +220,7 @@ interface DeferredSubmit {
   observer: MutationObserver;
   interval: number;
   inputListener: (event: Event) => void;
+  createdAt: number;
   attempting: boolean;
   cancelled: boolean;
 }
@@ -748,6 +759,7 @@ export class AutomationService {
           if (item.invocationId) existing.invocationIds.add(item.invocationId);
         }
         existing.expectedDraft = expectedDraft;
+        existing.createdAt = Date.now();
         logger.debug('[AutomationService] Added late result(s) to the deferred AI Studio send', {
           pendingInvocations: existing.invocationIds.size,
         });
@@ -787,6 +799,7 @@ export class AutomationService {
         void this.maybeAttemptDeferredSubmit();
       }, 250),
       inputListener,
+      createdAt: Date.now(),
       attempting: false,
       cancelled: false,
     };
@@ -802,6 +815,10 @@ export class AutomationService {
   private async maybeAttemptDeferredSubmit(): Promise<void> {
     const record = this.deferredSubmit;
     if (!record || record.cancelled || record.attempting) return;
+    if (Date.now() - record.createdAt > DEFERRED_SUBMIT_HARD_CAP_MS) {
+      this.cancelDeferredSubmit('deferred submit timed out');
+      return;
+    }
     if (!this.isDeferredScopeValid(record)) {
       this.cancelDeferredSubmit('scope/settings/composer changed');
       return;
@@ -2141,6 +2158,10 @@ export class AutomationService {
     return this.submitDeferStart > 0 && Date.now() - this.submitDeferStart > 60000;
   }
 
+  private isActiveWorkStale(): boolean {
+    return this.submitDeferStart > 0 && Date.now() - this.submitDeferStart > ACTIVE_TOOL_WORK_HARD_CAP_MS;
+  }
+
   private isAdapterGenerating(plugin?: { isGenerating?: () => boolean } | null): boolean {
     if (typeof plugin?.isGenerating === 'function') {
       try {
@@ -2251,11 +2272,19 @@ export class AutomationService {
 
     const busyState = this.getSubmitBatchBusyReasons(adapterState?.plugin);
     // ponytail: hard cap so a stuck spinner / un-run manual card can't hold the reply hostage.
-    // Active tool execution/scheduling/insertion is real in-flight work and must never be
-    // bypassed by the 60s cap (which only breaks out of stuck passive UI indicators).
+    // Active tool execution/scheduling/insertion is real in-flight work and is not bypassed by the
+    // 60s passive-UI cap, but a flag still set past the absolute ceiling is stale (leftover
+    // exec-running card / lost counter) and must release instead of polling forever.
     const deferredTooLong = this.isSubmitDeferredTooLong();
+    const activeWorkStale = busyState.activeToolWork && this.isActiveWorkStale();
+    if (activeWorkStale) {
+      logger.warn('[AutomationService] Stale active tool work exceeded hard cap; continuing auto submit', {
+        busyState,
+        waitedMs: Date.now() - this.submitDeferStart,
+      });
+    }
 
-    if (busyState.activeToolWork || (busyState.busy && !deferredTooLong)) {
+    if ((busyState.activeToolWork && !activeWorkStale) || (busyState.busy && !deferredTooLong)) {
       this.rescheduleCoalescedCheck(detail, generation);
       return;
     }
@@ -2545,7 +2574,9 @@ export class AutomationService {
       if (this.checkAndHandleComposerChange(activePlugin, generation)) return false;
 
       const busyAfterSettle = this.getSubmitBatchBusyReasons(activePlugin);
-      if (busyAfterSettle.activeToolWork || (!deferredTooLong && !this.isSubmitDeferredTooLong() && busyAfterSettle.busy)) {
+      const activeWorkHeldAfterSettle = busyAfterSettle.activeToolWork && !this.isActiveWorkStale();
+      const passiveBusyHeld = !deferredTooLong && !this.isSubmitDeferredTooLong() && busyAfterSettle.busy;
+      if (activeWorkHeldAfterSettle || passiveBusyHeld) {
         logger.debug('[AutomationService] Auto submit deferred after settle delay: batch busy', busyAfterSettle);
         this.rescheduleCoalescedCheck(detail, generation);
         return false;
@@ -2572,7 +2603,7 @@ export class AutomationService {
               return false;
             }
             const busyNow = this.getSubmitBatchBusyReasons(activePlugin);
-            if (busyNow.activeToolWork) {
+            if (busyNow.activeToolWork && !this.isActiveWorkStale()) {
               preemptedByActiveWork = true;
               return false;
             }

@@ -1230,8 +1230,8 @@ export function startThemeMonitoring(): void {
     events: customThemeEvents,
   };
 
-  // Watch for CSS variable changes using ResizeObserver trick
-  if (window.ResizeObserver) {
+  // Watch for CSS variable changes on a low-frequency interval without mutating layout/style.
+  if (document.body) {
     const themeVariableWatcher = document.createElement('div');
     themeVariableWatcher.style.cssText = `
       position: absolute;
@@ -1249,7 +1249,8 @@ export function startThemeMonitoring(): void {
     let lastBgColor = lastComputedStyle.backgroundColor;
     let lastTextColor = lastComputedStyle.color;
 
-    const variableObserver = new ResizeObserver(() => {
+    const checkCssVariables = () => {
+      if (document.hidden || !themeVariableWatcher.isConnected) return;
       const currentStyle = window.getComputedStyle(themeVariableWatcher);
       const currentBgColor = currentStyle.backgroundColor;
       const currentTextColor = currentStyle.color;
@@ -1263,19 +1264,13 @@ export function startThemeMonitoring(): void {
         lastTextColor = currentTextColor;
         checkThemeChange();
       }
-    });
-
-    // Trigger observation by changing a property
-    const triggerObservation = () => {
-      themeVariableWatcher.style.width = themeVariableWatcher.style.width === '1px' ? '2px' : '1px';
     };
 
-    setInterval(triggerObservation, 1000); // Check every second
-    variableObserver.observe(themeVariableWatcher);
+    const intervalId = setInterval(checkCssVariables, 5000);
 
     (window as any)._themeVariableWatcher = {
       element: themeVariableWatcher,
-      observer: variableObserver,
+      intervalId,
     };
   }
 
@@ -1322,6 +1317,9 @@ export function stopThemeMonitoring(): void {
   // Clean up CSS variable watcher
   const variableWatcher = (window as any)._themeVariableWatcher;
   if (variableWatcher) {
+    if (variableWatcher.intervalId !== undefined) {
+      clearInterval(variableWatcher.intervalId);
+    }
     variableWatcher.observer?.disconnect();
     if (variableWatcher.element && variableWatcher.element.parentNode) {
       variableWatcher.element.parentNode.removeChild(variableWatcher.element);

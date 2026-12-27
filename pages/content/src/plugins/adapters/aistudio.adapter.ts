@@ -1832,7 +1832,7 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
 
         // Update preferences through store
         if (context.stores.ui?.updatePreferences) {
-          context.stores.ui.updatePreferences({ autoSubmit: enabled });
+          context.stores.ui.updatePreferences({ autoInsert: enabled });
         }
 
         stateManager.updateUI();
@@ -2532,105 +2532,118 @@ export const submitChatInput = (
           }
         };
 
+        // Initial check before starting any timer so a synchronous match or throw never leaks an interval.
+        let initialResult: 'clicked' | 'waiting' | 'failed';
+        try {
+          initialResult = tryClickingButton();
+        } catch (initialError) {
+          logger.warn('AI Studio initial submit attempt failed:', initialError);
+          resolve(false);
+          return;
+        }
+        if (initialResult !== 'waiting') {
+          return;
+        }
+
         // Set up a timer to periodically check if the button becomes enabled
         let elapsedTime = 0;
         const checkInterval = 200; // Check every 200ms
 
         const intervalId = setInterval(() => {
-          if (canProceed && !canProceed()) {
-            clearInterval(intervalId);
-            logger.debug('Submission context changed; aborting AI Studio send wait');
-            resolve(false);
-            return;
-          }
-          elapsedTime += checkInterval;
-
-          const result = tryClickingButton();
-          if (result !== 'waiting') {
-            clearInterval(intervalId);
-            return;
-          }
-
-          // If we've waited too long, try alternative methods
-          if (elapsedTime >= maxWaitTime) {
-            clearInterval(intervalId);
-            logger.debug(`Button remained disabled for ${maxWaitTime}ms, trying alternative methods`);
-
+          // A throwing poll callback must clear its interval and settle the promise; otherwise the
+          // 200ms poll spins forever and automation never learns the submit failed.
+          try {
             if (canProceed && !canProceed()) {
-              logger.debug('Submission context changed before AI Studio fallback');
+              clearInterval(intervalId);
+              logger.debug('Submission context changed; aborting AI Studio send wait');
               resolve(false);
               return;
             }
-            if (deferWhenBusy) {
-              // The real control stayed disabled. Do not click a disabled control or synthesize
-              // Enter; automation persists this send and resumes when the same composer is ready.
-              logger.debug('AI Studio send control is busy; deferring submit');
-              onBusy?.();
-              resolve(false);
+            elapsedTime += checkInterval;
+
+            const result = tryClickingButton();
+            if (result !== 'waiting') {
+              clearInterval(intervalId);
               return;
             }
-            onBeforeDispatch?.();
 
-            // Method 2: Simulate Enter key press
-            logger.debug('Simulating Enter key press as fallback');
+            // If we've waited too long, try alternative methods
+            if (elapsedTime >= maxWaitTime) {
+              clearInterval(intervalId);
+              logger.debug(`Button remained disabled for ${maxWaitTime}ms, trying alternative methods`);
 
-            // Focus the textarea first
-            chatInput.focus();
+              if (canProceed && !canProceed()) {
+                logger.debug('Submission context changed before AI Studio fallback');
+                resolve(false);
+                return;
+              }
+              if (deferWhenBusy) {
+                // The real control stayed disabled. Do not click a disabled control or synthesize
+                // Enter; automation persists this send and resumes when the same composer is ready.
+                logger.debug('AI Studio send control is busy; deferring submit');
+                onBusy?.();
+                resolve(false);
+                return;
+              }
+              onBeforeDispatch?.();
 
-            // Create and dispatch keydown event (Enter key)
-            const keydownEvent = new KeyboardEvent('keydown', {
-              key: 'Enter',
-              code: 'Enter',
-              keyCode: 13,
-              which: 13,
-              bubbles: true,
-              cancelable: true,
-            });
+              // Method 2: Simulate Enter key press
+              logger.debug('Simulating Enter key press as fallback');
 
-            // Create and dispatch keypress event
-            const keypressEvent = new KeyboardEvent('keypress', {
-              key: 'Enter',
-              code: 'Enter',
-              keyCode: 13,
-              which: 13,
-              bubbles: true,
-              cancelable: true,
-            });
+              // Focus the textarea first
+              chatInput.focus();
 
-            // Create and dispatch keyup event
-            const keyupEvent = new KeyboardEvent('keyup', {
-              key: 'Enter',
-              code: 'Enter',
-              keyCode: 13,
-              which: 13,
-              bubbles: true,
-              cancelable: true,
-            });
+              // Create and dispatch keydown event (Enter key)
+              const keydownEvent = new KeyboardEvent('keydown', {
+                key: 'Enter',
+                code: 'Enter',
+                keyCode: 13,
+                which: 13,
+                bubbles: true,
+                cancelable: true,
+              });
 
-            // Dispatch all events in sequence
-            chatInput.dispatchEvent(keydownEvent);
-            chatInput.dispatchEvent(keypressEvent);
-            chatInput.dispatchEvent(keyupEvent);
+              // Create and dispatch keypress event
+              const keypressEvent = new KeyboardEvent('keypress', {
+                key: 'Enter',
+                code: 'Enter',
+                keyCode: 13,
+                which: 13,
+                bubbles: true,
+                cancelable: true,
+              });
 
-            // Try to find and submit a form as a last resort
-            const form = chatInput.closest('form');
-            if (form) {
-              logger.debug('Found form element, submitting it');
-              form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+              // Create and dispatch keyup event
+              const keyupEvent = new KeyboardEvent('keyup', {
+                key: 'Enter',
+                code: 'Enter',
+                keyCode: 13,
+                which: 13,
+                bubbles: true,
+                cancelable: true,
+              });
+
+              // Dispatch all events in sequence
+              chatInput.dispatchEvent(keydownEvent);
+              chatInput.dispatchEvent(keypressEvent);
+              chatInput.dispatchEvent(keyupEvent);
+
+              // Try to find and submit a form as a last resort
+              const form = chatInput.closest('form');
+              if (form) {
+                logger.debug('Found form element, submitting it');
+                form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+              }
+
+              logger.debug('Attempted all fallback methods to submit chat input');
+              resolve(true);
             }
-
-            logger.debug('Attempted all fallback methods to submit chat input');
-            resolve(true);
+          } catch (pollError) {
+            clearInterval(intervalId);
+            logger.warn('AI Studio submit poll failed:', pollError);
+            resolve(false);
           }
         }, checkInterval);
-
-        // Initial check - maybe it's already enabled
-        const initialResult = tryClickingButton();
-
-        // If the button was clicked or the attempt failed, no polling is needed.
-        if (initialResult !== 'waiting') {
-          clearInterval(intervalId);
-        }
       } else {
         if (deferWhenBusy) {
           onBusy?.();

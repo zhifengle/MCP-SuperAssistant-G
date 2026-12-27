@@ -1348,6 +1348,46 @@ const attachResultAsFile = async (
  * @param result Result or error message
  */
 const panelAttachmentCleanup = new WeakMap<HTMLDivElement, () => void>();
+// Single shared disconnect observer across all attachment panels (avoids O(N) document.body subtree observers).
+const activeAttachmentPanels = new Map<HTMLDivElement, () => void>();
+let sharedAttachmentDisconnectObserver: MutationObserver | null = null;
+
+const stopSharedAttachmentObserverIfIdle = (): void => {
+  if (activeAttachmentPanels.size === 0 && sharedAttachmentDisconnectObserver) {
+    sharedAttachmentDisconnectObserver.disconnect();
+    sharedAttachmentDisconnectObserver = null;
+  }
+};
+
+const trackAttachmentPanelDisconnect = (panel: HTMLDivElement, cleanup: () => void): void => {
+  activeAttachmentPanels.set(panel, cleanup);
+  if (sharedAttachmentDisconnectObserver || typeof MutationObserver !== 'function') return;
+  const root = document.body || document.documentElement;
+  if (!root) return;
+  sharedAttachmentDisconnectObserver = new MutationObserver(mutations => {
+    let hasRemovals = false;
+    for (const m of mutations) {
+      if (m.removedNodes.length > 0) {
+        hasRemovals = true;
+        break;
+      }
+    }
+    if (!hasRemovals) return;
+    for (const [trackedPanel, trackedCleanup] of Array.from(activeAttachmentPanels.entries())) {
+      if (!trackedPanel.isConnected) {
+        activeAttachmentPanels.delete(trackedPanel);
+        trackedCleanup();
+      }
+    }
+    stopSharedAttachmentObserverIfIdle();
+  });
+  sharedAttachmentDisconnectObserver.observe(root, { childList: true, subtree: true });
+};
+
+const untrackAttachmentPanelDisconnect = (panel: HTMLDivElement): void => {
+  activeAttachmentPanels.delete(panel);
+  stopSharedAttachmentObserverIfIdle();
+};
 
 const formatAttachmentBytes = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -1619,7 +1659,6 @@ export const displayResult = (
       resultContent.appendChild(attachmentSection);
 
       let disposed = false;
-      let disconnectObserver: MutationObserver | null = null;
       const onAttachmentStatus = (evt: Event) => {
         if (disposed || !resultsPanel.isConnected) return;
         const d = (evt as CustomEvent).detail;
@@ -1715,8 +1754,7 @@ export const displayResult = (
         if (disposed) return;
         disposed = true;
         document.removeEventListener('mcp:attachment-status', onAttachmentStatus);
-        disconnectObserver?.disconnect();
-        disconnectObserver = null;
+        untrackAttachmentPanelDisconnect(resultsPanel);
         if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
           for (const url of objectUrls) {
             try { URL.revokeObjectURL(url); } catch { /* ignore */ }
@@ -1726,11 +1764,8 @@ export const displayResult = (
         cardFilesByName.clear();
       };
       panelAttachmentCleanup.set(resultsPanel, cleanupAttachments);
-      if (typeof MutationObserver === 'function' && resultsPanel.parentNode) {
-        disconnectObserver = new MutationObserver(() => {
-          if (!resultsPanel.isConnected) cleanupAttachments();
-        });
-        disconnectObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
+      if (resultsPanel.parentNode) {
+        trackAttachmentPanelDisconnect(resultsPanel, cleanupAttachments);
       }
     }
 

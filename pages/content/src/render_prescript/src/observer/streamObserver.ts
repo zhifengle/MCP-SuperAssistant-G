@@ -22,6 +22,7 @@ import { extractJSONParameters } from '../parser/jsonFunctionParser';
 
 // Maps to store observers and state for streaming content
 export const streamingObservers = new Map<string, MutationObserver>();
+const monitoredNodes = new Map<string, HTMLElement>();
 export const streamingLastUpdated = new Map<string, number>(); // blockId -> timestamp
 export const updateQueue = new Map<string, HTMLElement>(); // Store target elements (pre, code, etc.)
 
@@ -104,6 +105,7 @@ export const cleanupStreamMonitoring = (blockId: string): void => {
     observer.disconnect();
     streamingObservers.delete(blockId);
   }
+  monitoredNodes.delete(blockId);
   const checker = periodicCheckers.get(blockId);
   if (checker) {
     clearInterval(checker);
@@ -121,6 +123,21 @@ export const cleanupStreamMonitoring = (blockId: string): void => {
   resyncingBlocks.delete(blockId);
   completionStabilityTracker.delete(blockId);
   parameterContentCache.delete(blockId);
+};
+
+/**
+ * Disconnect and release stream monitors whose source elements are no longer connected to the DOM
+ * (e.g. after SPA chat switches or virtualized message unmounts).
+ */
+export const pruneDetachedMonitors = (): string[] => {
+  const detachedIds: string[] = [];
+  for (const [blockId, node] of Array.from(monitoredNodes.entries())) {
+    if (!node.isConnected) {
+      cleanupStreamMonitoring(blockId);
+      detachedIds.push(blockId);
+    }
+  }
+  return detachedIds;
 };
 
 // Make resyncingBlocks globally accessible to prevent re-rendering during resync
@@ -245,9 +262,11 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
   let inactivePeriods = 0;
   let lastContentLength = node.textContent?.length || 0;
   let pausedAfterWarning = false;
+  let periodicCheckerActive = true;
 
   // Setup a periodic checker for this node that can detect abrupt endings
   const stopPeriodicChecker = (): void => {
+    periodicCheckerActive = false;
     clearInterval(periodicChecker);
     if (periodicCheckers.get(blockId) === periodicChecker) {
       periodicCheckers.delete(blockId);
@@ -258,27 +277,37 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
     // Stop checking completed blocks so intervals don't accumulate in long chats
     if (completedStreams.has(blockId)) {
       stopPeriodicChecker();
+      parameterContentCache.delete(blockId);
+      completionStabilityTracker.delete(blockId);
       return;
     }
 
-    // If node is no longer in the DOM, clean up
-    if (!document.body.contains(node)) {
+    // If node is no longer in the DOM, tear down its observer, timers, and caches completely
+    if (!node.isConnected) {
+      cleanupStreamMonitoring(blockId);
+      return;
+    }
+
+    // Query loading cards before reading textContent: a giant source block's text must not be
+    // serialized once per second for a block that already finished rendering.
+    const loadingCards = document.querySelectorAll<HTMLElement>(
+      `.function-block.function-loading:is([data-block-id="${blockId}"], [data-block-id^="${blockId}-s"])`,
+    );
+
+    if (loadingCards.length === 0) {
+      // No card is streaming anymore (completed, stalled warning shown, or rolled back). Stop the
+      // periodic checker and release cached parameter strings instead of retaining them for the
+      // page's lifetime; future mutations (stall recovery or multi-call segments) are driven by
+      // the MutationObserver installed below.
+      inactivePeriods = 0;
+      parameterContentCache.delete(blockId);
+      completionStabilityTracker.delete(blockId);
       stopPeriodicChecker();
       return;
     }
 
     const currentContent = node.textContent || '';
     const currentLength = currentContent.length;
-
-    const loadingCards = document.querySelectorAll<HTMLElement>(
-      `.function-block.function-loading:is([data-block-id="${blockId}"], [data-block-id^="${blockId}-s"])`,
-    );
-
-    if (loadingCards.length === 0) {
-      inactivePeriods = 0;
-      lastContentLength = currentLength;
-      return;
-    }
 
     const info = containsFunctionCalls(node);
     if (info.detectionStatus === 'not_mcp') {
@@ -343,6 +372,11 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
   periodicCheckers.set(blockId, periodicChecker);
 
   const observer = new MutationObserver(mutations => {
+    if (!node.isConnected) {
+      cleanupStreamMonitoring(blockId);
+      return;
+    }
+
     const isProcessingFlag = window._isProcessing !== undefined ? window._isProcessing : isProcessing;
     if (isProcessingFlag) return;
 
@@ -361,16 +395,17 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
     let significantChange = false;
     let functionCallPattern = false;
 
-    // Batch analyze all mutations for better performance
+    // Batch analyze all mutations for better performance; skip expensive textContent/regex scans
+    // when debug logging is off since significantChange and functionCallPattern are debug-only.
     for (const mutation of mutations) {
       if (mutation.type === 'characterData' || mutation.type === 'childList') {
         contentChanged = true;
+        if (!CONFIG.debug) break;
 
-        // Get the content once for analysis
+        // Get the content once for debug analysis
         const targetNode = mutation.target;
         const textContent = targetNode.textContent || '';
 
-        // Use fast pattern matching for both XML and JSON
         if (!functionCallPattern) {
           PATTERN_CACHE.allFunctionPatterns.lastIndex = 0;
           const hasXMLPattern = PATTERN_CACHE.allFunctionPatterns.test(textContent);
@@ -380,10 +415,8 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
           functionCallPattern = hasXMLPattern || hasJSONPattern;
         }
 
-        // Check for significant size changes in content
         if (mutation.type === 'characterData') {
-          const newValue = textContent;
-          significantChange = newValue.length !== (mutation.oldValue || '').length;
+          significantChange = textContent.length > 0;
         }
 
         if (mutation.type === 'childList' && (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0)) {
@@ -396,8 +429,10 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
       // Reset the inactive periods counter since we've seen new content
       inactivePeriods = 0;
       lastContentLength = node.textContent?.length || 0;
-      if (pausedAfterWarning) {
+      if (pausedAfterWarning || !periodicCheckerActive) {
         pausedAfterWarning = false;
+        periodicCheckerActive = true;
+        clearInterval(periodicChecker);
         periodicChecker = setInterval(checkForAbruptEnd, 1000);
         periodicCheckers.set(blockId, periodicChecker);
       }
@@ -432,20 +467,18 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
     }
   });
 
-  // Configure the observer to watch the node and its descendants with optimized options
+  // Configure the observer to watch the node and its descendants with optimized options.
+  // Omit characterDataOldValue so the engine doesn't duplicate large text buffers on every token.
   observer.observe(node, {
     childList: true,
     characterData: true,
-    characterDataOldValue: true, // Track old values for better change detection
     subtree: true,
-    // Optimize by focusing only on critical attributes that indicate streaming state
-    attributes: false, // Disable general attribute watching for performance
-    // Only watch specific attributes if needed
-    // attributeFilter: ['class', 'data-status'],
+    attributes: false,
   });
 
-  // Store the observer for later cleanup
+  // Store the observer and monitored source node for later cleanup
   streamingObservers.set(blockId, observer);
+  monitoredNodes.set(blockId, node);
 };
 
 /**
