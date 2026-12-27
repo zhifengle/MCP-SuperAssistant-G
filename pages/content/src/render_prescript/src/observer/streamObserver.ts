@@ -16,13 +16,25 @@ declare global {
 // Import required functions
 import { CONFIG } from '../core/config';
 import { renderFunctionCall } from '../renderer/index';
-import { extractParameters, containsFunctionCalls, extractLanguageTag } from '../parser/index';
+import { extractParameters, containsFunctionCalls, clearParameterParserState } from '../parser/index';
 import { scheduleWork } from '../utils/index';
 import { extractJSONParameters } from '../parser/jsonFunctionParser';
 
-// Maps to store observers and state for streaming content
+interface BlockLifecycle {
+  blockId: string;
+  observer: MutationObserver | null;
+  periodicChecker: ReturnType<typeof setInterval> | null;
+  debounceTimer: ReturnType<typeof setTimeout> | null;
+  parameterCache: Map<string, string> | null;
+}
+
+// Per-node lifecycle state anchored via WeakMap so detached DOM trees release caches automatically.
+const blockLifecycles = new WeakMap<HTMLElement, BlockLifecycle>();
+// Active blockId -> source HTMLElement index, pruned on teardown or DOM disconnect.
+const activeBlockNodes = new Map<string, HTMLElement>();
+
+// Maps to store observers and state for streaming content (kept exported for compatibility)
 export const streamingObservers = new Map<string, MutationObserver>();
-const monitoredNodes = new Map<string, HTMLElement>();
 export const streamingLastUpdated = new Map<string, number>(); // blockId -> timestamp
 export const updateQueue = new Map<string, HTMLElement>(); // Store target elements (pre, code, etc.)
 
@@ -38,91 +50,54 @@ export const resyncingBlocks = new Set<string>();
 // Map to track which blocks have completed streaming
 export const completedStreams = new Map<string, boolean>();
 
-// Track completion stability to prevent rapid state changes that cause jitter
-const completionStabilityTracker = new Map<
-  string,
-  {
-    lastCheckTime: number;
-    isStable: boolean;
-    consecutiveCompletionChecks: number;
-  }
->();
-
-// Minimum time between completion checks to ensure stability
-const COMPLETION_STABILITY_THRESHOLD = 200; // 200ms
-const REQUIRED_STABLE_CHECKS = 2; // Require 2 consecutive stable checks
-
-/**
- * Check if completion state is stable to prevent jitter
- */
-const isCompletionStable = (blockId: string): boolean => {
-  const now = Date.now();
-  const tracker = completionStabilityTracker.get(blockId);
-
-  if (!tracker) {
-    completionStabilityTracker.set(blockId, {
-      lastCheckTime: now,
-      isStable: false,
-      consecutiveCompletionChecks: 1,
-    });
-    return false;
-  }
-
-  // Check if enough time has passed since last check
-  if (now - tracker.lastCheckTime < COMPLETION_STABILITY_THRESHOLD) {
-    return false; // Too soon, not stable
-  }
-
-  // Increment consecutive checks
-  tracker.consecutiveCompletionChecks++;
-  tracker.lastCheckTime = now;
-
-  // Consider stable after required number of checks
-  if (tracker.consecutiveCompletionChecks >= REQUIRED_STABLE_CHECKS) {
-    tracker.isStable = true;
-    return true;
-  }
-
-  return false;
-};
-
 // Performance cache for pattern matching
 const PATTERN_CACHE = {
   allFunctionPatterns: /(<function_calls>|<\/function_calls>|<invoke[^>]*>|<\/invoke>|<parameter[^>]*>|<\/parameter>)/g,
 };
 
-// Debounced rendering to prevent rapid-fire updates
-const renderingDebouncer = new Map<string, ReturnType<typeof setTimeout>>();
-const periodicCheckers = new Map<string, ReturnType<typeof setInterval>>();
 const RENDER_DEBOUNCE_MS = 50; // 50ms debounce for smooth rendering
+
+const getLifecycleByBlockId = (blockId: string): BlockLifecycle | undefined => {
+  const node = activeBlockNodes.get(blockId);
+  return node ? blockLifecycles.get(node) : undefined;
+};
 
 /**
  * Completely tear down streaming observers, timers, and per-block state for a blockId.
  */
 export const cleanupStreamMonitoring = (blockId: string): void => {
+  const node = activeBlockNodes.get(blockId);
+  const lifecycle = node ? blockLifecycles.get(node) : undefined;
+  if (lifecycle) {
+    if (lifecycle.observer) {
+      lifecycle.observer.disconnect();
+      lifecycle.observer = null;
+    }
+    if (lifecycle.periodicChecker !== null) {
+      clearInterval(lifecycle.periodicChecker);
+      lifecycle.periodicChecker = null;
+    }
+    if (lifecycle.debounceTimer !== null) {
+      clearTimeout(lifecycle.debounceTimer);
+      lifecycle.debounceTimer = null;
+    }
+    lifecycle.parameterCache = null;
+  }
+  if (node) {
+    blockLifecycles.delete(node);
+    activeBlockNodes.delete(blockId);
+  }
   const observer = streamingObservers.get(blockId);
   if (observer) {
     observer.disconnect();
     streamingObservers.delete(blockId);
-  }
-  monitoredNodes.delete(blockId);
-  const checker = periodicCheckers.get(blockId);
-  if (checker) {
-    clearInterval(checker);
-    periodicCheckers.delete(blockId);
-  }
-  const debounceTimer = renderingDebouncer.get(blockId);
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-    renderingDebouncer.delete(blockId);
   }
   completedStreams.delete(blockId);
   streamingLastUpdated.delete(blockId);
   abruptlyEndedStreams.delete(blockId);
   updateQueue.delete(blockId);
   resyncingBlocks.delete(blockId);
-  completionStabilityTracker.delete(blockId);
-  parameterContentCache.delete(blockId);
+  clearParameterParserState(blockId);
 };
 
 /**
@@ -131,7 +106,7 @@ export const cleanupStreamMonitoring = (blockId: string): void => {
  */
 export const pruneDetachedMonitors = (): string[] => {
   const detachedIds: string[] = [];
-  for (const [blockId, node] of Array.from(monitoredNodes.entries())) {
+  for (const [blockId, node] of Array.from(activeBlockNodes.entries())) {
     if (!node.isConnected) {
       cleanupStreamMonitoring(blockId);
       detachedIds.push(blockId);
@@ -145,13 +120,13 @@ if (typeof window !== 'undefined') {
   (window as any).resyncingBlocks = resyncingBlocks;
 }
 
-// Track parameter content during streaming to prevent loss
-const parameterContentCache = new Map<string, Map<string, string>>(); // blockId -> paramName -> content
-
 /**
  * Store parameter content to prevent loss during streaming (supports both XML and JSON)
  */
 const cacheParameterContent = (blockId: string, content: string): void => {
+  const lifecycle = getLifecycleByBlockId(blockId);
+  if (!lifecycle) return;
+
   // Detect format
   const isJSON =
     content.includes('"type"') && (content.includes('function_call_start') || content.includes('parameter'));
@@ -172,7 +147,7 @@ const cacheParameterContent = (blockId: string, content: string): void => {
   }
 
   if (params.length > 0) {
-    const blockCache = parameterContentCache.get(blockId) || new Map();
+    const blockCache = lifecycle.parameterCache ?? new Map<string, string>();
 
     params.forEach(param => {
       // Only update if new content is longer (more complete)
@@ -182,7 +157,7 @@ const cacheParameterContent = (blockId: string, content: string): void => {
       }
     });
 
-    parameterContentCache.set(blockId, blockCache);
+    lifecycle.parameterCache = blockCache;
 
     if (CONFIG.debug) {
       logger.debug(
@@ -197,25 +172,30 @@ const cacheParameterContent = (blockId: string, content: string): void => {
  * Get cached parameter content to prevent loss
  */
 const getCachedParameterContent = (blockId: string): Map<string, string> => {
-  return parameterContentCache.get(blockId) || new Map();
+  return getLifecycleByBlockId(blockId)?.parameterCache || new Map();
 };
 
 /**
  * Optimized debounced rendering to prevent excessive updates
  */
 const scheduleOptimizedRender = (blockId: string, target: HTMLElement): void => {
+  const lifecycle = getLifecycleByBlockId(blockId);
+  if (!lifecycle) return;
+
   // Clear any existing debounce timer
-  const existingTimer = renderingDebouncer.get(blockId);
-  if (existingTimer) {
-    clearTimeout(existingTimer);
+  if (lifecycle.debounceTimer !== null) {
+    clearTimeout(lifecycle.debounceTimer);
+    lifecycle.debounceTimer = null;
   }
 
   // Schedule new render with debouncing
   const timer = setTimeout(() => {
-    renderingDebouncer.delete(blockId);
+    if (lifecycle.debounceTimer === timer) {
+      lifecycle.debounceTimer = null;
+    }
 
-    // Only render if not completed or resyncing
-    if (!completedStreams.has(blockId) && !resyncingBlocks.has(blockId)) {
+    // Only render if still active, connected, and not completed or resyncing
+    if (target.isConnected && !completedStreams.has(blockId) && !resyncingBlocks.has(blockId)) {
       // Cache latest parameter content once per debounce window (consumed by resyncWithOriginalContent)
       cacheParameterContent(blockId, target.textContent || '');
 
@@ -230,7 +210,7 @@ const scheduleOptimizedRender = (blockId: string, target: HTMLElement): void => 
     }
   }, RENDER_DEBOUNCE_MS);
 
-  renderingDebouncer.set(blockId, timer);
+  lifecycle.debounceTimer = timer;
 };
 
 /**
@@ -258,18 +238,27 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
   // Set an attribute on the node for easier identification
   node.setAttribute('data-monitored-node', blockId);
 
+  // Create unified per-node lifecycle record
+  const lifecycle: BlockLifecycle = {
+    blockId,
+    observer: null,
+    periodicChecker: null,
+    debounceTimer: null,
+    parameterCache: null,
+  };
+  blockLifecycles.set(node, lifecycle);
+  activeBlockNodes.set(blockId, node);
+
   // Track consecutive inactive periods (no content changes)
   let inactivePeriods = 0;
   let lastContentLength = node.textContent?.length || 0;
   let pausedAfterWarning = false;
-  let periodicCheckerActive = true;
 
   // Setup a periodic checker for this node that can detect abrupt endings
   const stopPeriodicChecker = (): void => {
-    periodicCheckerActive = false;
-    clearInterval(periodicChecker);
-    if (periodicCheckers.get(blockId) === periodicChecker) {
-      periodicCheckers.delete(blockId);
+    if (lifecycle.periodicChecker !== null) {
+      clearInterval(lifecycle.periodicChecker);
+      lifecycle.periodicChecker = null;
     }
   };
 
@@ -277,8 +266,8 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
     // Stop checking completed blocks so intervals don't accumulate in long chats
     if (completedStreams.has(blockId)) {
       stopPeriodicChecker();
-      parameterContentCache.delete(blockId);
-      completionStabilityTracker.delete(blockId);
+      lifecycle.parameterCache = null;
+      clearParameterParserState(blockId);
       return;
     }
 
@@ -300,8 +289,8 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
       // page's lifetime; future mutations (stall recovery or multi-call segments) are driven by
       // the MutationObserver installed below.
       inactivePeriods = 0;
-      parameterContentCache.delete(blockId);
-      completionStabilityTracker.delete(blockId);
+      lifecycle.parameterCache = null;
+      clearParameterParserState(blockId);
       stopPeriodicChecker();
       return;
     }
@@ -368,8 +357,7 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
       lastContentLength = currentLength;
     }
   };
-  let periodicChecker = setInterval(checkForAbruptEnd, 1000);
-  periodicCheckers.set(blockId, periodicChecker);
+  lifecycle.periodicChecker = setInterval(checkForAbruptEnd, 1000);
 
   const observer = new MutationObserver(mutations => {
     if (!node.isConnected) {
@@ -429,12 +417,10 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
       // Reset the inactive periods counter since we've seen new content
       inactivePeriods = 0;
       lastContentLength = node.textContent?.length || 0;
-      if (pausedAfterWarning || !periodicCheckerActive) {
+      if (pausedAfterWarning || lifecycle.periodicChecker === null) {
         pausedAfterWarning = false;
-        periodicCheckerActive = true;
-        clearInterval(periodicChecker);
-        periodicChecker = setInterval(checkForAbruptEnd, 1000);
-        periodicCheckers.set(blockId, periodicChecker);
+        stopPeriodicChecker();
+        lifecycle.periodicChecker = setInterval(checkForAbruptEnd, 1000);
       }
 
       // Update the last updated timestamp when content changes
@@ -476,9 +462,9 @@ export const monitorNode = (node: HTMLElement, blockId: string): void => {
     attributes: false,
   });
 
-  // Store the observer and monitored source node for later cleanup
+  // Store the observer on the lifecycle record and exported map for compatibility
+  lifecycle.observer = observer;
   streamingObservers.set(blockId, observer);
-  monitoredNodes.set(blockId, node);
 };
 
 /**

@@ -7,6 +7,19 @@ export const partialParameterState = new Map<string, PartialParameterState>();
 export const streamingContentLengths = new Map<string, number>();
 
 /**
+ * Release streaming parameter parser caches for a completed or detached block.
+ */
+export const clearParameterParserState = (blockId: string): void => {
+  partialParameterState.delete(blockId);
+  const prefix = `${blockId}-`;
+  for (const key of Array.from(streamingContentLengths.keys())) {
+    if (key.startsWith(prefix)) {
+      streamingContentLengths.delete(key);
+    }
+  }
+};
+
+/**
  * Detect if content is JSON format
  */
 const isJSONFormat = (content: string): boolean => {

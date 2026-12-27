@@ -151,15 +151,13 @@ export const checkForUnprocessedFunctionCalls = (): number => {
   let processedCount = 0;
 
   // Release observers, timers, and caches for source nodes that left the DOM (e.g. SPA chat switch).
+  // cleanupStreamMonitoring already clears parameterParser state & streamingContentLengths.
   const detachedIds = pruneDetachedMonitors();
   for (const blockId of detachedIds) {
     const matchesBlock = (id: string): boolean => id === blockId || id.startsWith(`${blockId}-s`);
     Array.from(renderedFunctionBlocks.keys())
       .filter(matchesBlock)
       .forEach(id => renderedFunctionBlocks.delete(id));
-    Array.from(streamingContentLengths.keys())
-      .filter(key => key.startsWith(`${blockId}-`))
-      .forEach(key => streamingContentLengths.delete(key));
     Array.from(stalledStreams).filter(matchesBlock).forEach(id => stalledStreams.delete(id));
     Array.from(stalledStreamRetryCount.keys())
       .filter(matchesBlock)

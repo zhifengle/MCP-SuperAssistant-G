@@ -391,6 +391,14 @@ const cleanupOrphanedMountsInParent = (parent: ParentNode | null): void => {
  * Remove any orphaned non-destructive sibling cards whose React-managed host
  * container was unmounted or moved.
  */
+export const pruneDetachedFunctionResults = (): void => {
+  for (const [blockId, card] of Array.from(renderedFunctionResults.entries())) {
+    if (!card.isConnected) {
+      renderedFunctionResults.delete(blockId);
+    }
+  }
+};
+
 export const cleanupOrphanedFoldedMounts = (root: ParentNode = document): void => {
   if (typeof document === 'undefined') return;
   root.querySelectorAll<HTMLElement>(`[${FOLDED_MOUNT_ATTR}="1"]`).forEach(mount => {
@@ -402,6 +410,7 @@ export const cleanupOrphanedFoldedMounts = (root: ParentNode = document): void =
       mount.remove();
     }
   });
+  pruneDetachedFunctionResults();
 };
 
 /**

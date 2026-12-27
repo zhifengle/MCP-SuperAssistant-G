@@ -2,6 +2,7 @@ import { CONFIG } from '../core/config';
 import {
   FOLDED_MOUNT_ATTR,
   cleanupOrphanedFoldedMounts,
+  pruneDetachedFunctionResults,
   releaseRemovedFoldedHost,
   renderFunctionResult,
 } from '../renderer/functionResult';
@@ -306,8 +307,11 @@ export const startFunctionResultMonitoring = (): void => {
       }
     }
 
-    for (const removed of removedElements) {
-      releaseRemovedFoldedHost(removed);
+    if (removedElements.length > 0) {
+      for (const removed of removedElements) {
+        releaseRemovedFoldedHost(removed);
+      }
+      pruneDetachedFunctionResults();
     }
 
     if (needsFullScanFallback) {
