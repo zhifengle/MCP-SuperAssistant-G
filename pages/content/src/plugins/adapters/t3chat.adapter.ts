@@ -44,14 +44,8 @@ export class T3ChatAdapter extends BaseAdapterPlugin {
     FALLBACK_INSERTION: '.chat-input-container, .input-area, .conversation-input'
   };
 
-  // URL patterns for navigation tracking
-  private lastUrl: string = '';
-  private urlCheckInterval: NodeJS.Timeout | null = null;
-
   // State management integration
   private mcpPopoverContainer: HTMLElement | null = null;
-  private mutationObserver: MutationObserver | null = null;
-  private popoverCheckInterval: NodeJS.Timeout | null = null;
   
   // Setup state tracking
   private storeEventListenersSetup: boolean = false;
@@ -137,18 +131,6 @@ export class T3ChatAdapter extends BaseAdapterPlugin {
   async cleanup(): Promise<void> {
     await super.cleanup();
     this.context.logger.debug('Cleaning up T3Chat adapter...');
-
-    // Clear URL tracking interval
-    if (this.urlCheckInterval) {
-      clearInterval(this.urlCheckInterval);
-      this.urlCheckInterval = null;
-    }
-
-    // Clear popover check interval
-    if (this.popoverCheckInterval) {
-      clearInterval(this.popoverCheckInterval);
-      this.popoverCheckInterval = null;
-    }
 
     // Final cleanup
     this.cleanupUIIntegration();
@@ -531,26 +513,6 @@ export class T3ChatAdapter extends BaseAdapterPlugin {
     return false;
   }
 
-  // Private helper methods
-
-  private setupUrlTracking(): void {
-    if (!this.urlCheckInterval) {
-      this.urlCheckInterval = setInterval(() => {
-        const currentUrl = window.location.href;
-        if (currentUrl !== this.lastUrl) {
-          this.context.logger.debug(`URL changed from ${this.lastUrl} to ${currentUrl}`);
-
-          // Emit page changed event
-          if (this.onPageChanged) {
-            this.onPageChanged(currentUrl, this.lastUrl);
-          }
-
-          this.lastUrl = currentUrl;
-        }
-      }, 1000); // Check every second
-    }
-  }
-
   // New architecture integration methods
 
   private setupStoreEventListeners(): void {
@@ -584,35 +546,15 @@ export class T3ChatAdapter extends BaseAdapterPlugin {
 
     this.context.logger.debug(`Setting up DOM observers for T3Chat adapter instance #${this.instanceId}`);
 
-    // Set up mutation observer to detect page changes and re-inject UI if needed
-    this.mutationObserver = new MutationObserver((mutations) => {
-      let shouldReinject = false;
-
-      mutations.forEach((mutation) => {
-        if (mutation.type === 'childList') {
-          // Check if our MCP popover was removed
-          if (!document.getElementById('mcp-popover-container')) {
-            shouldReinject = true;
-          }
-        }
-      });
-
-      if (shouldReinject) {
-        // Only attempt re-injection if we can find an insertion point
-        const insertionPoint = this.findButtonInsertionPoint();
-        if (insertionPoint) {
-          this.context.logger.debug('MCP popover removed, attempting to re-inject');
-          this.setupUIIntegration();
-        }
+    // Throttled presence guard via shared body childList hub
+    this.startPopoverPresenceGuard(() => {
+      const insertionPoint = this.findButtonInsertionPoint();
+      if (insertionPoint) {
+        this.context.logger.debug('MCP popover removed, attempting to re-inject');
+        this.setupUIIntegration();
       }
     });
 
-    // Start observing
-    this.mutationObserver.observe(document.body, {
-      childList: true,
-      subtree: true
-    });
-    
     this.domObserversSetup = true;
   }
 
@@ -686,29 +628,9 @@ export class T3ChatAdapter extends BaseAdapterPlugin {
     attemptInjection(1);
   }
 
-  private setupPeriodicPopoverCheck(): void {
-    // Check every 5 seconds if the popover is still there
-    if (!this.popoverCheckInterval) {
-      this.popoverCheckInterval = setInterval(() => {
-        if (!document.getElementById('mcp-popover-container')) {
-          // Only attempt re-injection if we can find an insertion point
-          const insertionPoint = this.findButtonInsertionPoint();
-          if (insertionPoint) {
-            this.context.logger.debug('MCP popover missing, attempting to re-inject');
-            this.injectMCPPopoverWithRetry(3); // Fewer retries for periodic checks
-          }
-        }
-      }, 5000);
-    }
-  }
-
   private cleanupDOMObservers(): void {
     this.context.logger.debug('Cleaning up DOM observers for T3Chat adapter');
-
-    if (this.mutationObserver) {
-      this.mutationObserver.disconnect();
-      this.mutationObserver = null;
-    }
+    this.stopPopoverPresenceGuard();
   }
 
   private cleanupUIIntegration(): void {

@@ -163,15 +163,10 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
     FALLBACK_INSERTION: '.prompt-box-container, .input-area, .chat-input-container, .conversation-input'
   };
 
-  // URL patterns for navigation tracking
-  private lastUrl: string = '';
-  private urlCheckInterval: NodeJS.Timeout | null = null;
-
   // State management integration
   private mcpPopoverContainer: HTMLElement | null = null;
   private mcpPopoverRoot: { unmount: () => void } | null = null;
   private popoverRenderSeq = 0;
-  private mutationObserver: MutationObserver | null = null;
   private ancestorObserver: MutationObserver | null = null;
   private observedAncestors: Element[] = [];
   private reconcileTimer: ReturnType<typeof setTimeout> | null = null;
@@ -275,12 +270,6 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
   async cleanup(): Promise<void> {
     await super.cleanup();
     this.context.logger.debug('Cleaning up AI Studio adapter...');
-
-    // Clear URL tracking interval
-    if (this.urlCheckInterval) {
-      clearInterval(this.urlCheckInterval);
-      this.urlCheckInterval = null;
-    }
 
     // Remove injected adapter styles
     const styleElement = document.getElementById('mcp-aistudio-button-styles');
@@ -963,26 +952,6 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
     return false;
   }
 
-  // Private helper methods
-
-  private setupUrlTracking(): void {
-    if (!this.urlCheckInterval) {
-      this.urlCheckInterval = setInterval(() => {
-        const currentUrl = window.location.href;
-        if (currentUrl !== this.lastUrl) {
-          this.context.logger.debug(`URL changed from ${this.lastUrl} to ${currentUrl}`);
-
-          // Emit page changed event
-          if (this.onPageChanged) {
-            this.onPageChanged(currentUrl, this.lastUrl);
-          }
-
-          this.lastUrl = currentUrl;
-        }
-      }, 1000); // Check every second
-    }
-  }
-
   // New architecture integration methods
 
   private setupStoreEventListeners(): void {
@@ -1016,17 +985,10 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
 
     this.context.logger.debug(`Setting up DOM observers for AI Studio adapter instance #${this.instanceId}`);
 
-    // Main observer: watch structural DOM changes only (never global attribute observation on document.body)
-    this.mutationObserver = new MutationObserver(() => {
+    // Main observer: subscribe to the shared body childList hub (never global attribute observation)
+    this.startBodyChildListObserver(() => {
       this.scheduleReconcile();
     });
-
-    if (document.body) {
-      this.mutationObserver.observe(document.body, {
-        childList: true,
-        subtree: true,
-      });
-    }
 
     this.domObserversSetup = true;
   }
@@ -1213,10 +1175,7 @@ export class AIStudioAdapter extends BaseAdapterPlugin {
   private cleanupDOMObservers(): void {
     this.context.logger.debug('Cleaning up DOM observers for AI Studio adapter');
 
-    if (this.mutationObserver) {
-      this.mutationObserver.disconnect();
-      this.mutationObserver = null;
-    }
+    this.stopBodyChildListObserver();
     if (this.ancestorObserver) {
       this.ancestorObserver.disconnect();
       this.ancestorObserver = null;

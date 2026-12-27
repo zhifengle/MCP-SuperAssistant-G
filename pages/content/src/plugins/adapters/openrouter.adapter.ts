@@ -56,14 +56,8 @@ export class OpenRouterAdapter extends BaseAdapterPlugin {
       '.flex.items-center.gap-1\\.5, .flex.shrink-0.items-center.gap-1',
   };
 
-  // URL patterns for navigation tracking
-  private lastUrl: string = '';
-  private urlCheckInterval: NodeJS.Timeout | null = null;
-
   // State management integration
   private mcpPopoverContainer: HTMLElement | null = null;
-  private mutationObserver: MutationObserver | null = null;
-  private popoverCheckInterval: NodeJS.Timeout | null = null;
 
   // Setup state tracking
   private storeEventListenersSetup: boolean = false;
@@ -155,18 +149,6 @@ export class OpenRouterAdapter extends BaseAdapterPlugin {
   async cleanup(): Promise<void> {
     await super.cleanup();
     this.context.logger.debug('Cleaning up OpenRouter adapter...');
-
-    // Clear URL tracking interval
-    if (this.urlCheckInterval) {
-      clearInterval(this.urlCheckInterval);
-      this.urlCheckInterval = null;
-    }
-
-    // Clear popover check interval
-    if (this.popoverCheckInterval) {
-      clearInterval(this.popoverCheckInterval);
-      this.popoverCheckInterval = null;
-    }
 
     // Final cleanup
     this.cleanupUIIntegration();
@@ -1062,26 +1044,6 @@ export class OpenRouterAdapter extends BaseAdapterPlugin {
     return false;
   }
 
-  // Private helper methods
-
-  private setupUrlTracking(): void {
-    if (!this.urlCheckInterval) {
-      this.urlCheckInterval = setInterval(() => {
-        const currentUrl = window.location.href;
-        if (currentUrl !== this.lastUrl) {
-          this.context.logger.debug(`URL changed from ${this.lastUrl} to ${currentUrl}`);
-
-          // Emit page changed event
-          if (this.onPageChanged) {
-            this.onPageChanged(currentUrl, this.lastUrl);
-          }
-
-          this.lastUrl = currentUrl;
-        }
-      }, 1000);
-    }
-  }
-
   private setupStoreEventListeners(): void {
     if (this.storeEventListenersSetup) {
       this.context.logger.warn(`Store event listeners already set up for instance #${this.instanceId}, skipping`);
@@ -1112,38 +1074,17 @@ export class OpenRouterAdapter extends BaseAdapterPlugin {
 
     this.context.logger.debug(`Setting up DOM observers for OpenRouter adapter instance #${this.instanceId}`);
 
-    // Set up mutation observer to detect page changes and re-inject UI if needed
-    this.mutationObserver = new MutationObserver(mutations => {
-      let shouldReinject = false;
-
-      mutations.forEach(mutation => {
-        if (mutation.type === 'childList') {
-          // Check if our MCP popover was removed
-          if (!document.getElementById('mcp-popover-container')) {
-            shouldReinject = true;
-          }
+    // Throttled presence guard via shared body childList hub
+    this.startPopoverPresenceGuard(
+      () => {
+        const insertionPoint = this.findButtonInsertionPoint();
+        if (insertionPoint) {
+          this.context.logger.debug('MCP popover removed, attempting to re-inject');
+          this.setupUIIntegration();
         }
-      });
-
-      if (shouldReinject) {
-        // Only attempt re-injection if we're on a chat page
-        const currentUrl = window.location.href;
-        if (currentUrl.includes('/chat')) {
-          // Only attempt re-injection if we can find an insertion point
-          const insertionPoint = this.findButtonInsertionPoint();
-          if (insertionPoint) {
-            this.context.logger.debug('MCP popover removed, attempting to re-inject');
-            this.setupUIIntegration();
-          }
-        }
-      }
-    });
-
-    // Start observing
-    this.mutationObserver.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
+      },
+      { shouldReinject: () => window.location.href.includes('/chat') },
+    );
 
     this.domObserversSetup = true;
   }
@@ -1229,28 +1170,9 @@ export class OpenRouterAdapter extends BaseAdapterPlugin {
     attemptInjection(1);
   }
 
-  private setupPeriodicPopoverCheck(): void {
-    if (!this.popoverCheckInterval) {
-      this.popoverCheckInterval = setInterval(() => {
-        if (!document.getElementById('mcp-popover-container')) {
-          // Only attempt re-injection if we can find an insertion point
-          const insertionPoint = this.findButtonInsertionPoint();
-          if (insertionPoint) {
-            this.context.logger.debug('MCP popover missing, attempting to re-inject');
-            this.injectMCPPopoverWithRetry(3);
-          }
-        }
-      }, 5000);
-    }
-  }
-
   private cleanupDOMObservers(): void {
     this.context.logger.debug('Cleaning up DOM observers for OpenRouter adapter');
-
-    if (this.mutationObserver) {
-      this.mutationObserver.disconnect();
-      this.mutationObserver = null;
-    }
+    this.stopPopoverPresenceGuard();
   }
 
   private cleanupUIIntegration(): void {

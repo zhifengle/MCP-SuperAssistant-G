@@ -7,6 +7,8 @@ import type {
   AttachmentAttachResult,
   AttachmentReadyOptions,
 } from '../plugin-types';
+import { registerSpaRouteListener } from '../../render_prescript/src/provenance/spaNavigation';
+import { subscribeBodyChildList, type BodyChildListSubscriptionOptions } from '../../utils/lifecycle';
 
 /**
  * BaseAdapterPlugin provides a foundational class for all adapter plugins.
@@ -20,6 +22,11 @@ export abstract class BaseAdapterPlugin implements AdapterPlugin {
 
   protected context!: PluginContext;
   protected currentStatus: 'pending' | 'initializing' | 'active' | 'inactive' | 'error' | 'disabled' = 'pending';
+  protected lastUrl: string = '';
+
+  private unsubscribeUrlTracking: (() => void) | null = null;
+  private unsubscribeBodyObserver: (() => void) | null = null;
+  private popoverGuardTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     // Constructor can be used for initial setup common to all plugins derived from BaseAdapterPlugin
@@ -44,6 +51,7 @@ export abstract class BaseAdapterPlugin implements AdapterPlugin {
 
   async deactivate(): Promise<void> {
     this.context.logger.debug(`Deactivating (Base)`);
+    this.stopPopoverPresenceGuard();
     // Basic deactivation logic
     // Specific plugins should override this and call super.deactivate() if needed.
     this.currentStatus = 'inactive';
@@ -51,9 +59,99 @@ export abstract class BaseAdapterPlugin implements AdapterPlugin {
 
   async cleanup(): Promise<void> {
     this.context.logger.debug(`Cleaning up (Base)`);
+    this.cleanupUrlTracking();
+    this.stopPopoverPresenceGuard();
     // Basic cleanup logic
     // Specific plugins should override this and call super.cleanup() if needed.
     this.currentStatus = 'disabled'; // Or 'pending' if it can be reinitialized
+  }
+
+  /**
+   * Subscribe to the shared SPA route bus instead of running a per-adapter URL polling interval.
+   */
+  protected setupUrlTracking(): void {
+    if (typeof window === 'undefined') return;
+    if (!this.lastUrl) {
+      this.lastUrl = window.location.href;
+    }
+    if (this.unsubscribeUrlTracking) return;
+
+    this.unsubscribeUrlTracking = registerSpaRouteListener(() => {
+      const currentUrl = window.location.href;
+      if (currentUrl !== this.lastUrl) {
+        const previousUrl = this.lastUrl;
+        this.context?.logger.debug(`URL changed from ${previousUrl} to ${currentUrl}`);
+        this.lastUrl = currentUrl;
+        if (this.onPageChanged) {
+          this.onPageChanged(currentUrl, previousUrl);
+        }
+      }
+    });
+  }
+
+  protected cleanupUrlTracking(): void {
+    if (this.unsubscribeUrlTracking) {
+      this.unsubscribeUrlTracking();
+      this.unsubscribeUrlTracking = null;
+    }
+  }
+
+  /**
+   * Subscribe to the single shared document.body childList observer while this adapter is active.
+   */
+  protected startBodyChildListObserver(
+    listener: () => void,
+    options?: BodyChildListSubscriptionOptions,
+  ): void {
+    this.stopBodyChildListObserver();
+    this.unsubscribeBodyObserver = subscribeBodyChildList(() => {
+      if (this.currentStatus !== 'active') return;
+      listener();
+    }, options);
+  }
+
+  protected stopBodyChildListObserver(): void {
+    if (this.unsubscribeBodyObserver) {
+      this.unsubscribeBodyObserver();
+      this.unsubscribeBodyObserver = null;
+    }
+  }
+
+  /**
+   * Throttled presence guard for injected UI (e.g. #mcp-popover-container) backed by the shared
+   * body childList observer. Prevents per-mutation re-injection storms during streaming.
+   */
+  protected startPopoverPresenceGuard(
+    onMissing: () => void,
+    options: {
+      elementId?: string;
+      throttleMs?: number;
+      shouldReinject?: () => boolean;
+    } = {},
+  ): void {
+    const elementId = options.elementId ?? 'mcp-popover-container';
+    const throttleMs = options.throttleMs ?? 150;
+    this.stopPopoverPresenceGuard();
+    this.startBodyChildListObserver(() => {
+      if (typeof document === 'undefined') return;
+      if (document.getElementById(elementId)) return;
+      if (this.popoverGuardTimer !== null) return;
+      this.popoverGuardTimer = setTimeout(() => {
+        this.popoverGuardTimer = null;
+        if (this.currentStatus !== 'active') return;
+        if (document.getElementById(elementId)) return;
+        if (options.shouldReinject && !options.shouldReinject()) return;
+        onMissing();
+      }, throttleMs);
+    });
+  }
+
+  protected stopPopoverPresenceGuard(): void {
+    if (this.popoverGuardTimer !== null) {
+      clearTimeout(this.popoverGuardTimer);
+      this.popoverGuardTimer = null;
+    }
+    this.stopBodyChildListObserver();
   }
 
   // Core functionality - to be implemented by specific adapters if capability is supported
