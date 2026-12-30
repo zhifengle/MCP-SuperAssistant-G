@@ -5,7 +5,9 @@ import { AIStudioAdapter } from '@src/plugins/adapters/aistudio.adapter';
 import {
   findAistudioAppsButtonInsertionPoint,
   findAistudioAppsInput,
+  insertTextToAistudioAppsInput,
   isAistudioAppsRoute,
+  readAistudioAppsEditableText,
   submitAistudioAppsInput,
 } from '@src/plugins/adapters/aistudio-apps';
 import { WEBSITE_CONFIGS } from '@src/render_prescript/src/core/config';
@@ -298,6 +300,127 @@ function mountAistudioAppsWorkspaceDom(sendLabel = 'Send'): MockAppsPage {
       sendCurrent();
     }
   });
+
+  return {
+    editor,
+    buttonsRow,
+    chatPane,
+    sentMessages,
+    getSendButton: () => (stopMode ? null : sendBtn),
+    getStopButton: () => stopBtn,
+    setStop: (s: boolean) => {
+      stopMode = s;
+      syncButtons();
+    },
+    monacoTextarea,
+  };
+}
+
+/** Live `/apps/<uuid>` workspace DOM where `ms-code-assistant-chat` uses a contenteditable textbox alongside Monaco. */
+function mountAistudioAppsContentEditableWorkspaceDom(sendLabel = 'Send'): MockAppsPage {
+  document.body.innerHTML = '';
+
+  const rootContainer = document.createElement('div');
+  rootContainer.className = 'container';
+
+  const leftPanel = document.createElement('div');
+  leftPanel.className = 'console-left-panel visible';
+  const assistantChat = document.createElement('ms-code-assistant-chat');
+  const innerContainer = document.createElement('div');
+  innerContainer.className = 'container';
+
+  const chatPane = document.createElement('div');
+  chatPane.className = 'apps-chat-pane';
+
+  const bottomContainer = document.createElement('div');
+  bottomContainer.className = 'bottom-container';
+  const inputContainer = document.createElement('div');
+  inputContainer.className = 'input-container ng-star-inserted';
+
+  const autocomplete = document.createElement('ms-autocomplete-textarea');
+  const acWrapper = document.createElement('div');
+  acWrapper.className = 'textarea-autocomplete-wrapper';
+  const editor = document.createElement('div');
+  editor.className = 'textarea prompt-textarea';
+  editor.setAttribute('role', 'textbox');
+  editor.setAttribute('aria-multiline', 'true');
+  editor.setAttribute('tabindex', '0');
+  editor.setAttribute('contenteditable', 'plaintext-only');
+  acWrapper.appendChild(editor);
+  autocomplete.appendChild(acWrapper);
+
+  const buttonsRow = document.createElement('div');
+  buttonsRow.className = 'buttons-row';
+  const sendBtn = document.createElement('button');
+  sendBtn.type = 'button';
+  sendBtn.className = 'mat-mdc-tooltip-trigger send-button ms-button-icon ms-button-primary ng-star-inserted disabled';
+  sendBtn.setAttribute('aria-label', sendLabel);
+  sendBtn.disabled = true;
+  Object.assign(sendBtn.style, { width: '36px', height: '36px', display: 'inline-block' });
+  buttonsRow.appendChild(sendBtn);
+
+  inputContainer.append(autocomplete, buttonsRow);
+  bottomContainer.appendChild(inputContainer);
+  innerContainer.append(chatPane, bottomContainer);
+  assistantChat.appendChild(innerContainer);
+  leftPanel.appendChild(assistantChat);
+
+  const codeEditor = document.createElement('div');
+  codeEditor.className = 'code-editor ng-star-inserted';
+  const monacoEditor = document.createElement('div');
+  monacoEditor.className = 'monaco-editor no-user-select';
+  const monacoTextarea = document.createElement('textarea');
+  monacoTextarea.className = 'inputarea monaco-mouse-cursor-text';
+  monacoEditor.appendChild(monacoTextarea);
+  codeEditor.appendChild(monacoEditor);
+
+  rootContainer.append(leftPanel, codeEditor);
+  document.body.appendChild(rootContainer);
+
+  const sentMessages: string[] = [];
+  let stopBtn: HTMLButtonElement | null = null;
+  let stopMode = false;
+
+  const readEditor = () => (editor.textContent || '').replace(/\r\n/g, '\n');
+
+  const syncButtons = () => {
+    if (stopMode) {
+      sendBtn.style.display = 'none';
+      if (!stopBtn) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'stop-button ms-button-icon';
+        btn.setAttribute('aria-label', 'Stop generating');
+        Object.assign(btn.style, { width: '36px', height: '36px', display: 'inline-block' });
+        buttonsRow.appendChild(btn);
+        stopBtn = btn;
+      }
+      return;
+    }
+
+    if (stopBtn) {
+      stopBtn.remove();
+      stopBtn = null;
+    }
+    sendBtn.style.display = 'inline-block';
+
+    const hasText = readEditor().trim().length > 0;
+    sendBtn.disabled = !hasText;
+    if (hasText) sendBtn.classList.remove('disabled');
+    else sendBtn.classList.add('disabled');
+  };
+
+  const sendCurrent = () => {
+    if (stopMode || sendBtn.disabled) return;
+    const payload = readEditor();
+    if (!payload.trim()) return;
+    sentMessages.push(payload);
+    editor.textContent = '';
+    syncButtons();
+  };
+
+  editor.addEventListener('input', syncButtons);
+  sendBtn.addEventListener('click', sendCurrent);
 
   return {
     editor,
@@ -2018,6 +2141,98 @@ async function main() {
       assert(rpcCalls === 0 && page.sentMessages.length === 1, 'Disable All must block unknown recovery on Apps');
     } finally {
       runtime.sendMessage = origSend;
+    }
+  });
+
+  // Regression: live /apps/<uuid> contenteditable composer must bypass execCommand on large multiline payloads
+  await runTest('/apps/<uuid> contenteditable multiline large payload bypasses execCommand and submits cleanly', async () => {
+    window.__setMockPath('/apps/ce-large-payload');
+    const page = mountAistudioAppsContentEditableWorkspaceDom();
+    const adapter = setupStoresAndAdapter();
+
+    const origExecCommand = document.execCommand;
+    let execCalls = 0;
+    document.execCommand = ((...args: Parameters<Document['execCommand']>) => {
+      execCalls++;
+      return typeof origExecCommand === 'function' ? origExecCommand.apply(document, args) : false;
+    }) as Document['execCommand'];
+
+    try {
+      const lines = Array.from({ length: 500 }, (_, i) => `line-${String(i + 1).padStart(3, '0')}: payload segment 0123456789abcdef`);
+      const largePayload = `<function_result call_id="99">\n${lines.join('\n')}\n</function_result>`;
+
+      const captured = await adapter.insertText(largePayload, { source: 'tool-result' });
+      assert(captured === true, 'Large tool-result should be captured as a chip');
+
+      const startedAt = performance.now();
+      const sent = await adapter.submitForm();
+      const elapsedMs = performance.now() - startedAt;
+
+      assert(sent === true, 'submitForm should succeed on contenteditable /apps/<uuid> composer');
+      assert(execCalls === 0, `Expected 0 execCommand calls for multiline large payload, got ${execCalls}`);
+      assert(page.sentMessages.length === 1, `Expected 1 sent message, got ${page.sentMessages.length}`);
+      assert(page.sentMessages[0].includes('line-001: payload segment 0123456789abcdef'), 'First line must be preserved');
+      assert(page.sentMessages[0].includes('line-500: payload segment 0123456789abcdef'), 'Last line must be preserved');
+      assert(page.monacoTextarea!.value === '', 'Monaco editor textarea must remain untouched');
+      assert(elapsedMs < 1000, `Expected flush+submit under 1000ms (includes 300ms settle), got ${elapsedMs.toFixed(1)}ms`);
+    } finally {
+      document.execCommand = origExecCommand;
+    }
+  });
+
+  // Regression: direct contenteditable write preserves structured nodes and pure-text reads skip innerText layout
+  await runTest('contenteditable direct write preserves structured children and readAistudioAppsEditableText avoids innerText layout on pure text', async () => {
+    window.__setMockPath('/app/apps');
+    const page = mountAistudioAppsDom();
+
+    const mention = document.createElement('span');
+    mention.className = 'mention';
+    mention.setAttribute('contenteditable', 'false');
+    mention.textContent = '@app.tsx';
+    page.editor.append(mention, document.createTextNode(' fix bug'));
+
+    const origExecCommand = document.execCommand;
+    let execCalls = 0;
+    document.execCommand = ((...args: Parameters<Document['execCommand']>) => {
+      execCalls++;
+      return typeof origExecCommand === 'function' ? origExecCommand.apply(document, args) : false;
+    }) as Document['execCommand'];
+
+    try {
+      const ok = insertTextToAistudioAppsInput('line1\nline2');
+      assert(ok === true, 'insertTextToAistudioAppsInput should succeed with structured child present');
+      assert(execCalls === 0, `Expected 0 execCommand calls for multiline insert, got ${execCalls}`);
+      assert(page.editor.querySelector('.mention') !== null, 'Existing structured mention element must be preserved');
+      const combined = readAistudioAppsEditableText(page.editor);
+      assert(combined.includes('@app.tsx'), `Combined text must keep mention, got: ${combined}`);
+      assert(combined.includes('line1') && combined.includes('line2'), `Combined text must include appended lines, got: ${combined}`);
+
+      // Verify pure-text contenteditable skips innerText getter
+      page.editor.textContent = 'alpha\nbeta';
+      assert(page.editor.childElementCount === 0, 'Pure text test setup must have 0 child elements');
+      let innerTextReads = 0;
+      Object.defineProperty(page.editor, 'innerText', {
+        configurable: true,
+        get() {
+          innerTextReads++;
+          return this.textContent || '';
+        },
+      });
+      try {
+        const readVal = readAistudioAppsEditableText(page.editor);
+        assert(readVal === 'alpha\nbeta', `Expected 'alpha\\nbeta', got ${JSON.stringify(readVal)}`);
+        assert(innerTextReads === 0, `Expected 0 innerText reads on pure-text contenteditable, got ${innerTextReads}`);
+      } finally {
+        delete (page.editor as any).innerText;
+      }
+
+      // Verify tiny single-line insertion still lands cleanly in an empty editor
+      page.editor.textContent = '';
+      const shortOk = insertTextToAistudioAppsInput('short ping');
+      assert(shortOk === true, 'Tiny single-line insert should succeed');
+      assert(readAistudioAppsEditableText(page.editor) === 'short ping', `Expected 'short ping', got ${JSON.stringify(readAistudioAppsEditableText(page.editor))}`);
+    } finally {
+      document.execCommand = origExecCommand;
     }
   });
 

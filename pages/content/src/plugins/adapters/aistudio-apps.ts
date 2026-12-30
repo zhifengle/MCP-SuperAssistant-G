@@ -1,6 +1,7 @@
 // Copyright (c) 2026 andrewngcanton-gif
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { createLogger } from '@extension/shared/lib/logger';
 import type { ChipAnchors } from '../plugin-types';
 import {
   isAistudioAppsRoute,
@@ -19,6 +20,10 @@ export const AISTUDIO_APPS_SEND_BUTTON_SELECTOR =
 
 const STOP_LABEL_RE = /^(stop|cancel|停止|中止)/i;
 const APPS_COMPOSER_ROOT_SELECTOR = 'ms-code-assistant-chat, ms-applet-generator-form';
+const DIRECT_CE_WRITE_MAX_SINGLE_LINE_CHARS = 200;
+const SLOW_INSERT_WARN_MS = 200;
+
+const logger = createLogger('AIStudioApps');
 
 const normalizeAppsDraft = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
@@ -140,10 +145,58 @@ export const findAistudioAppsButtonInsertionPoint = (): { container: Element; in
   };
 };
 
+const countLines = (text: string): number => {
+  if (!text) return 0;
+  let lines = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) lines++;
+  }
+  return lines;
+};
+
+const shouldUseDirectContentEditableWrite = (text: string): boolean =>
+  text.includes('\n') || text.length > DIRECT_CE_WRITE_MAX_SINGLE_LINE_CHARS;
+
+const hasStructuredChildElement = (root: HTMLElement): boolean => {
+  for (const el of root.querySelectorAll<HTMLElement>('*')) {
+    const tag = el.tagName;
+    if (tag !== 'BR' && tag !== 'DIV' && tag !== 'P') return true;
+    if (el.getAttribute('contenteditable') === 'false') return true;
+    if (el.classList.length > 0) return true;
+  }
+  return false;
+};
+
+const collapseCaretToEnd = (el: HTMLElement): void => {
+  try {
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch {
+    // Ignore selection errors in detached or non-selectable hosts.
+  }
+};
+
+const dispatchContentEditableInput = (input: HTMLElement, data: string): void => {
+  const inputEvent =
+    typeof InputEvent !== 'undefined'
+      ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data })
+      : new Event('input', { bubbles: true });
+  input.dispatchEvent(inputEvent);
+};
+
 /** Read normalized plain text from either a native textarea/input or a contenteditable composer. */
 export const readAistudioAppsEditableText = (input: HTMLElement): string => {
   if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
     return input.value.replace(/\r\n/g, '\n');
+  }
+  // Avoid forced synchronous layout from innerText when there are only text nodes.
+  if (input.childElementCount === 0) {
+    return (input.textContent || '').replace(/\r\n/g, '\n');
   }
   return (input.innerText || input.textContent || '').replace(/\r\n/g, '\n');
 };
@@ -153,7 +206,18 @@ export const insertTextToAistudioAppsInput = (text: string): boolean => {
   const input = findAistudioAppsInput();
   if (!input) return false;
 
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const normalizedText = text.replace(/\r\n/g, '\n');
+  const logTiming = (method: string): void => {
+    const elapsedMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt) * 100) / 100;
+    const lines = countLines(normalizedText);
+    const meta = { method, chars: normalizedText.length, lines, elapsedMs };
+    if (elapsedMs >= SLOW_INSERT_WARN_MS) {
+      logger.warn('Slow insert into AI Studio Apps composer', meta);
+    } else {
+      logger.debug('Inserted text into AI Studio Apps composer', meta);
+    }
+  };
 
   if (input instanceof HTMLTextAreaElement) {
     const currentText = input.value;
@@ -167,13 +231,10 @@ export const insertTextToAistudioAppsInput = (text: string): boolean => {
       input.value = formattedText;
     }
 
-    const inputEvent =
-      typeof InputEvent !== 'undefined'
-        ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: normalizedText })
-        : new Event('input', { bubbles: true });
-    input.dispatchEvent(inputEvent);
+    dispatchContentEditableInput(input, normalizedText);
     input.dispatchEvent(new Event('change', { bubbles: true }));
     input.focus();
+    logTiming('textarea-value');
     return true;
   }
 
@@ -184,37 +245,53 @@ export const insertTextToAistudioAppsInput = (text: string): boolean => {
     : normalizedText;
   const expected = hasExisting ? `${before}${toInsert}` : normalizedText;
 
+  const writeDirectDom = (): void => {
+    if (hasExisting && input.childElementCount > 0 && hasStructuredChildElement(input)) {
+      // Preserve inline Angular/autocomplete nodes (e.g. @file mentions) by appending one TextNode.
+      input.appendChild(document.createTextNode(toInsert));
+    } else {
+      // Single clean TextNode avoids Blink per-line layout thrash and keeps future reads 0-layout.
+      input.textContent = expected;
+    }
+    collapseCaretToEnd(input);
+    dispatchContentEditableInput(input, toInsert);
+  };
+
   input.focus();
 
-  let insertedViaExec = false;
-  try {
-    const sel = window.getSelection();
-    if (sel) {
-      const range = document.createRange();
-      range.selectNodeContents(input);
-      if (hasExisting) {
-        range.collapse(false);
+  let method = 'ce-direct';
+  if (shouldUseDirectContentEditableWrite(toInsert)) {
+    writeDirectDom();
+  } else {
+    let insertedViaExec = false;
+    try {
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(input);
+        if (hasExisting) {
+          range.collapse(false);
+        }
+        sel.removeAllRanges();
+        sel.addRange(range);
       }
-      sel.removeAllRanges();
-      sel.addRange(range);
+      if (typeof document.execCommand === 'function') {
+        insertedViaExec = document.execCommand('insertText', false, toInsert);
+      }
+    } catch {
+      insertedViaExec = false;
     }
-    if (typeof document.execCommand === 'function') {
-      insertedViaExec = document.execCommand('insertText', false, toInsert);
-    }
-  } catch {
-    insertedViaExec = false;
-  }
 
-  if (!insertedViaExec || !readAistudioAppsEditableText(input).includes(normalizedText)) {
-    input.textContent = expected;
-    const inputEvent =
-      typeof InputEvent !== 'undefined'
-        ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: toInsert })
-        : new Event('input', { bubbles: true });
-    input.dispatchEvent(inputEvent);
+    if (!insertedViaExec || !readAistudioAppsEditableText(input).includes(normalizedText)) {
+      writeDirectDom();
+      method = 'ce-fallback';
+    } else {
+      method = 'ce-exec';
+    }
   }
 
   input.dispatchEvent(new Event('change', { bubbles: true }));
+  logTiming(method);
   return true;
 };
 
