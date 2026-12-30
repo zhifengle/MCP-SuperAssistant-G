@@ -12,6 +12,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const isLinux = process.platform === 'linux';
@@ -326,17 +327,33 @@ const isMcpHttpReady = port =>
     req.on('error', () => done(false));
   });
 
-const buildProxyInvocation = (cfgPath, proxyPort) => {
-  const args = [
-    '-y',
-    '@srbhptl39/mcp-superassistant-proxy@0.1.9',
-    '--config',
-    cfgPath,
-    '--outputTransport',
-    'sse',
-    '--port',
-    proxyPort,
-  ];
+const PROXY_PACKAGE = '@srbhptl39/mcp-superassistant-proxy';
+const PROXY_VERSION = '0.1.9';
+const requireFromScript = createRequire(import.meta.url);
+
+const findInstalledProxyEntry = () => {
+  try {
+    const pkgFile = requireFromScript.resolve(`${PROXY_PACKAGE}/package.json`);
+    const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+    if (pkg.version !== PROXY_VERSION) return null;
+    const binRel =
+      typeof pkg.bin === 'string'
+        ? pkg.bin
+        : (pkg.bin?.['mcp-superassistant-proxy'] ?? Object.values(pkg.bin ?? {})[0]);
+    const entry = binRel && path.resolve(path.dirname(pkgFile), binRel);
+    return entry && fs.existsSync(entry) ? entry : null;
+  } catch {
+    return null;
+  }
+};
+
+export const buildProxyInvocation = (cfgPath, proxyPort) => {
+  const proxyArgs = ['--config', cfgPath, '--outputTransport', 'sse', '--port', proxyPort];
+  const installedEntry = findInstalledProxyEntry();
+  if (installedEntry) {
+    return { cmd: process.execPath, args: [installedEntry, ...proxyArgs], opts: {} };
+  }
+  const args = ['-y', `${PROXY_PACKAGE}@${PROXY_VERSION}`, ...proxyArgs];
   const siblingNpx = path.join(path.dirname(process.execPath), 'npx');
   return { cmd: fs.existsSync(siblingNpx) ? siblingNpx : 'npx', args, opts: {} };
 };
