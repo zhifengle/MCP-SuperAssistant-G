@@ -28,7 +28,7 @@ import { forceThemeRedetection } from '@src/render_prescript/src/utils/themeDete
 import { styles as functionBlockStyles } from '@src/render_prescript/src/renderer/styles';
 import { hasVisibleGeminiStopControl, initializeGeminiTurnGate, notifyGeminiSubmission, resetGeminiTurnGateForTests } from '@src/render_prescript/src/provenance/geminiTurnGate';
 import { readEditableText } from '@src/render_prescript/src/provenance/geminiControls';
-import { resetGeminiShorthandRecoveryForTests } from '@src/render_prescript/src/recovery/geminiShorthandRecovery';
+import { resetGeminiShorthandRecoveryForTests, showGeminiRecoveryManualEntry } from '@src/render_prescript/src/recovery/geminiShorthandRecovery';
 import { resetGeminiRecoveryBudgetForTests } from '@src/render_prescript/src/recovery/geminiRecoveryBudget';
 import { GEMINI_RECOVERY_INSTRUCTIONS_KEY, GEMINI_RECOVERY_NOTE_TEXT, resolveGeminiRecoveryInstructions } from '@src/services/gemini-shorthand-recovery.service';
 import { buildUnknownToolError } from '@src/core/metaTools';
@@ -7795,7 +7795,7 @@ async function main() {
     });
     const unknownPre = document.createElement('pre');
     unknownPre.textContent = JSON.stringify({
-      tool: 'webcodex.nonexistent_tool',
+      tool: 'other.nonexistent_tool',
       args: { project: '~p1' },
     });
     bad.append(knownPre, unknownPre);
@@ -7810,7 +7810,42 @@ async function main() {
     await sleep(1500);
     assert(
       page.sentMessages.length === 1,
-      `sibling <pre> with unknown tool must block auto-recovery, got ${page.sentMessages.length} sends`,
+      `sibling <pre> with unrelated unknown namespace tool must block auto-recovery, got ${page.sentMessages.length} sends`,
+    );
+
+    // Positive control: a sibling <pre> with a hallucinated tool inside an active enabled namespace
+    // recovers once via full-instructions resend with 0 RPC calls to the fabricated tool.
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    resetGeminiTurnGateForTests();
+    const { page: page2, calls: calls2 } = await setupTrustedToolTurn('/app/shorthand-sibling-enabled-ns-unknown');
+
+    const nsResp = document.createElement('model-response');
+    const knownPre2 = document.createElement('pre');
+    knownPre2.textContent = JSON.stringify({
+      tool: 'webcodex.run_shell',
+      args: { project: '~p1', command: 'echo ok' },
+    });
+    const sameNsUnknownPre = document.createElement('pre');
+    sameNsUnknownPre.textContent = JSON.stringify({
+      tool: 'webcodex.read_project_files',
+      call_id: '1',
+      args: { project: '~p14', reads: [{ path: 'a.ts' }] },
+    });
+    nsResp.append(knownPre2, sameNsUnknownPre);
+    document.body.appendChild(nsResp);
+
+    checkForUnprocessedFunctionCalls();
+    await waitFor(
+      () => page2.sentMessages.length >= 2,
+      6000,
+      'sibling <pre> with hallucinated tool in active enabled namespace must trigger instruction recovery once',
+    );
+    await sleep(400);
+    assert(page2.sentMessages.length === 2, `expected exactly 1 recovery send, got ${page2.sentMessages.length - 1}`);
+    assert(
+      calls2.length === 1,
+      `fabricated tool must never execute via RPC (expected only seed call=1, got ${calls2.length})`,
     );
   });
 
@@ -8192,6 +8227,532 @@ async function main() {
     }
   });
 
+
+  // --- Issue #22 / HLD Group 3: Observer split-node discovery, detached card liveness, non-Gemini baseline ---
+  await runTest('Observer discovers split-node childList/characterData chunks inside unmonitored <pre> (Case 6/7 path 2)', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { page, calls } = await setupTrustedToolTurn('/app/hld-split-node-discovery');
+
+    const resp = document.createElement('model-response');
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    pre.appendChild(code);
+    resp.appendChild(pre);
+    document.body.appendChild(resp);
+    await sleep(60);
+
+    // Stream tokens as separate small childList spans & characterData edits (no single node matches hasCallPattern)
+    const chunks = [
+      '{"type": ',
+      '"function_call_start", ',
+      '"name": "webcodex.run_shell", ',
+      '"call_id": 2}\n',
+      '{"type": "parameter", "key": "command", "value": "echo split-ok"}\n',
+      '{"type": "function_call_end", "call_id": 2}',
+    ];
+    const firstText = document.createTextNode('');
+    const firstSpan = document.createElement('span');
+    firstSpan.appendChild(firstText);
+    code.appendChild(firstSpan);
+    firstText.data = chunks[0];
+    for (let i = 1; i < chunks.length; i++) {
+      const span = document.createElement('span');
+      span.textContent = chunks[i];
+      code.appendChild(span);
+      await sleep(15);
+    }
+
+    await waitFor(() => resp.querySelector('.function-block.function-complete') !== null, 4000, 'split-node JSONL must be discovered and completed');
+    await waitFor(() => calls.length >= 2, 4000, 'discovered split-node call must execute once');
+    assert(calls.length === 2, `expected 2 total tool calls, got ${calls.length}`);
+    assert(page.sentMessages.length >= 1, 'seed + discovered call should succeed');
+  });
+
+  await runTest('Detached card liveness repair re-renders removed .function-block without re-executing (Case 6/7 path 3)', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { calls } = await setupTrustedToolTurn('/app/hld-detached-card-liveness');
+
+    const resp = document.createElement('model-response');
+    const pre = document.createElement('pre');
+    pre.textContent = [
+      JSON.stringify({ type: 'function_call_start', name: 'webcodex.run_shell', call_id: 9 }),
+      JSON.stringify({ type: 'parameter', key: 'project', value: '~p1' }),
+      JSON.stringify({ type: 'parameter', key: 'command', value: 'liveness-once' }),
+      JSON.stringify({ type: 'function_call_end', call_id: 9 }),
+    ].join('\n');
+    resp.appendChild(pre);
+    document.body.appendChild(resp);
+
+    await waitFor(() => resp.querySelector('.function-block:not(.function-loading):not(.function-stalled)') !== null, 4000, 'initial card must complete');
+    const originalBlockId = pre.getAttribute('data-block-id');
+    assert(Boolean(originalBlockId), 'source <pre> must have data-block-id');
+
+    // Phase A (P1-2 + P1-3): Host removes .function-block BEFORE autoExecuteDelay fires.
+    // Observer must auto-recover WITHOUT manual checkForUnprocessedFunctionCalls(), and the pending
+    // auto-execute timer must still fire once on the re-rendered card (not silently killed).
+    assert(calls.length === 1, 'tool must not have executed yet before autoExecuteDelay');
+    resp.querySelectorAll('.function-block').forEach(c => c.remove());
+    assert(resp.querySelector('.function-block') === null, 'card must be removed before observer liveness check');
+    await waitFor(() => resp.querySelector('.function-block:not(.function-loading):not(.function-stalled)') !== null, 2000, 'detached card must auto re-render via MutationObserver before auto-exec');
+    assert(pre.getAttribute('data-block-id') === originalBlockId, 're-rendered card must preserve data-block-id');
+    await waitFor(() => calls.length === 2, 4000, 'pending auto-execute must still fire once after pre-exec liveness repair');
+
+    // Phase B: Host removes .function-block AFTER execution -> auto re-renders via observer without re-executing.
+    resp.querySelectorAll('.function-block').forEach(c => c.remove());
+    await waitFor(() => resp.querySelector('.function-block:not(.function-loading):not(.function-stalled)') !== null, 2000, 'detached card must auto re-render via MutationObserver after exec');
+    assert(pre.getAttribute('data-block-id') === originalBlockId, 'post-exec re-rendered card must preserve data-block-id');
+    await sleep(400);
+    assert(calls.length === 2, `liveness repair must NEVER re-execute tool, got ${calls.length} calls`);
+  });
+
+  await runTest('Multi-card partial removal re-attaches missing base or -s1 card in segment order without re-executing (P2-1)', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { calls } = await setupTrustedToolTurn('/app/hld-multi-card-partial-removal');
+
+    const resp = document.createElement('model-response');
+    const pre = document.createElement('pre');
+    pre.textContent = [
+      JSON.stringify({ type: 'function_call_start', name: 'webcodex.run_shell', call_id: 2 }),
+      JSON.stringify({ type: 'parameter', key: 'project', value: '~p1' }),
+      JSON.stringify({ type: 'parameter', key: 'command', value: 'part-1' }),
+      JSON.stringify({ type: 'function_call_end', call_id: 2 }),
+      JSON.stringify({ type: 'function_call_start', name: 'webcodex.run_shell', call_id: 3 }),
+      JSON.stringify({ type: 'parameter', key: 'project', value: '~p1' }),
+      JSON.stringify({ type: 'parameter', key: 'command', value: 'part-2' }),
+      JSON.stringify({ type: 'function_call_end', call_id: 3 }),
+    ].join('\n');
+    resp.appendChild(pre);
+    document.body.appendChild(resp);
+
+    await waitFor(() => resp.querySelectorAll('.function-block:not(.function-loading):not(.function-stalled)').length === 2, 4000, 'both sibling cards must render');
+    await waitFor(() => calls.length === 3, 5000, 'both multi-call tools must execute once');
+    const baseId = pre.getAttribute('data-block-id')!;
+    const seg1Id = `${baseId}-s1`;
+
+    // Remove only -s1 while base card stays connected
+    const seg1Card = resp.querySelector<HTMLElement>(`.function-block[data-block-id="${seg1Id}"]`)!;
+    seg1Card.remove();
+    await waitFor(() => resp.querySelectorAll('.function-block').length === 2, 2000, 'observer must re-attach removed -s1 card');
+    const orderAfterSeg1 = Array.from(resp.querySelectorAll<HTMLElement>('.function-block')).map(c => c.getAttribute('data-block-id'));
+    assert(orderAfterSeg1[0] === baseId && orderAfterSeg1[1] === seg1Id, `expected [${baseId}, ${seg1Id}], got ${JSON.stringify(orderAfterSeg1)}`);
+
+    // Remove only base card while -s1 stays connected
+    const baseCard = resp.querySelector<HTMLElement>(`.function-block[data-block-id="${baseId}"]`)!;
+    baseCard.remove();
+    await waitFor(() => resp.querySelectorAll('.function-block').length === 2, 2000, 'observer must re-attach removed base card');
+    const orderAfterBase = Array.from(resp.querySelectorAll<HTMLElement>('.function-block')).map(c => c.getAttribute('data-block-id'));
+    assert(orderAfterBase[0] === baseId && orderAfterBase[1] === seg1Id, `expected [${baseId}, ${seg1Id}], got ${JSON.stringify(orderAfterBase)}`);
+    await sleep(300);
+    assert(calls.length === 3, `partial re-attach must NEVER re-execute tools, got ${calls.length} total calls`);
+  });
+
+  await runTest('In-flight RPC card repaint re-attaches cached card so result panel renders visibly and settles once (P2-2)', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { page, calls } = await setupTrustedToolTurn('/app/hld-inflight-rpc-reattach');
+
+    let resolveInflight: ((value: string) => void) | null = null;
+    const token = 'INFLIGHT_REATTACH_RESULT_TOKEN';
+    const prevClient = (window as any).mcpClient;
+    (window as any).mcpClient = {
+      isReady: () => true,
+      callTool: (name: string, args: any) => {
+        calls.push({ name, args });
+        return new Promise<string>(resolve => {
+          resolveInflight = resolve;
+        });
+      },
+    };
+
+    try {
+      const resp = document.createElement('model-response');
+      const pre = document.createElement('pre');
+      pre.textContent = [
+        JSON.stringify({ type: 'function_call_start', name: 'webcodex.run_shell', call_id: 2 }),
+        JSON.stringify({ type: 'parameter', key: 'project', value: '~p1' }),
+        JSON.stringify({ type: 'parameter', key: 'command', value: 'inflight-test' }),
+        JSON.stringify({ type: 'function_call_end', call_id: 2 }),
+      ].join('\n');
+      resp.appendChild(pre);
+      document.body.appendChild(resp);
+
+      await waitFor(() => calls.length === 2 && resolveInflight !== null, 5000, 'deferred RPC must start once');
+      const originalBlockId = pre.getAttribute('data-block-id')!;
+      const card = resp.querySelector<HTMLElement>(`.function-block[data-block-id="${originalBlockId}"]`)!;
+      card.remove();
+
+      await waitFor(
+        () => {
+          const restored = resp.querySelector<HTMLElement>(`.function-block[data-block-id="${originalBlockId}"]`);
+          return Boolean(restored && restored.isConnected);
+        },
+        2000,
+        'observer must restore in-flight card before RPC resolves',
+      );
+
+      resolveInflight!(token);
+
+      await waitFor(
+        () => {
+          const liveCard = resp.querySelector<HTMLElement>(`.function-block[data-block-id="${originalBlockId}"]`);
+          return Boolean(liveCard && (liveCard.querySelector('.function-result-success')?.textContent || '').includes(token));
+        },
+        4000,
+        'resolved RPC result must render visibly inside the connected restored card',
+      );
+      await waitFor(() => page.sentMessages.length >= 2, 6000, 'auto-return must settle once after in-flight re-attach');
+      await sleep(300);
+      assert(page.sentMessages.length === 2, `expected 1 auto-return send, got ${page.sentMessages.length - 1}`);
+      assert(calls.length === 2, `expected no duplicate RPC, got ${calls.length} total calls`);
+      assert(((window as any).__mcpExecPending || 0) === 0, 'exec pending queue must drain to 0');
+      assert(((window as any).__mcpAutoExecScheduled || 0) === 0, 'auto-exec scheduled count must drain to 0');
+    } finally {
+      (window as any).mcpClient = prevClient;
+    }
+  });
+
+  await runTest('Non-Gemini baseline: split-node discovery and detached card liveness work cleanly off Gemini host', async () => {
+    window.__setMockHost('chatgpt.com');
+    window.__setMockPath('/c/non-gemini-baseline');
+    try {
+      document.body.innerHTML = '';
+      startDirectMonitoring();
+      const container = document.createElement('div');
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      pre.appendChild(code);
+      container.appendChild(pre);
+      document.body.appendChild(container);
+      await sleep(50);
+
+      const s1 = document.createElement('span');
+      s1.textContent = '{"type": ';
+      const s2 = document.createElement('span');
+      s2.textContent = '"function_call_start", "name": "webcodex.run_shell", "call_id": 1}\n{"type": "function_call_end", "call_id": 1}';
+      code.append(s1, s2);
+
+      await waitFor(() => container.querySelector('.function-block:not(.function-loading):not(.function-stalled)') !== null, 3000, 'non-Gemini split-node block must render');
+      container.querySelectorAll('.function-block').forEach(c => c.remove());
+      await waitFor(() => container.querySelector('.function-block:not(.function-loading):not(.function-stalled)') !== null, 2000, 'non-Gemini detached card must auto re-render via MutationObserver');
+      assert(container.querySelector('[data-mcp-shorthand-hint]') === null, 'non-Gemini host must never mount Gemini recovery hint');
+    } finally {
+      window.__setMockHost('gemini.google.com');
+    }
+  });
+
+  // --- Issue #22 / HLD Group 4: Case 5 notice card, >30s Stop->idle wakeup, unified malformed_protocol, mixed-call manual-only ---
+  await runTest('Case 5 Legacy: peak-load notice card outside message-content does not block auto-recovery, while body prose still blocks', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { page } = await setupTrustedToolTurn('/app/hld-case5-notice-card');
+
+    const resp = document.createElement('model-response');
+    const body = document.createElement('message-content');
+    const pre = document.createElement('pre');
+    pre.textContent = '{"id":"1","tool":"webcodex.run_shell","args":{"project":"~p8","command":"pwd"}}';
+    body.appendChild(pre);
+    const noticeCard = document.createElement('div');
+    noticeCard.className = 'model-notice-card';
+    noticeCard.textContent = 'Neon目前处于用量高峰期，响应可能较慢';
+    resp.append(body, noticeCard);
+    document.body.appendChild(resp);
+
+    checkForUnprocessedFunctionCalls();
+    await waitFor(() => page.sentMessages.length >= 2, 6000, 'notice card outside message-content must not block auto-recovery');
+    assert(page.sentMessages.length === 2, `expected 1 auto-recovery send, got ${page.sentMessages.length - 1}`);
+
+    // Control: prose inside message-content must still block auto-recovery
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { page: page2 } = await setupTrustedToolTurn('/app/hld-case5-prose-blocks');
+    const resp2 = document.createElement('model-response');
+    const body2 = document.createElement('message-content');
+    const prose = document.createElement('p');
+    prose.textContent = 'Here is the command I would run:';
+    const pre2 = document.createElement('pre');
+    pre2.textContent = '{"id":"1","tool":"webcodex.run_shell","args":{"project":"~p8","command":"pwd"}}';
+    body2.append(prose, pre2);
+    resp2.appendChild(body2);
+    document.body.appendChild(resp2);
+
+    checkForUnprocessedFunctionCalls();
+    await waitFor(() => resp2.querySelector('[data-mcp-shorthand-hint]') !== null, 2000, 'manual hint should appear with prose');
+    await sleep(600);
+    assert(page2.sentMessages.length === 1, 'body prose must still block auto-recovery');
+  });
+
+  await runTest('Stop disappearing after >30s still wakes up recovery via observer without 30s timeout blind spot', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { page } = await setupTrustedToolTurn('/app/hld-stop-over-30s-wakeup');
+
+    page.setStop(true);
+    const resp = document.createElement('model-response');
+    const pre = document.createElement('pre');
+    pre.textContent = '{"type":"function_call","call_id":"1","name":"webcodex.run_shell","arguments":{"project":"~p8","command":"pwd"}}';
+    resp.appendChild(pre);
+    document.body.appendChild(resp);
+
+    // Simulate Date.now advancing > 35s while Stop is still visible
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      checkForUnprocessedFunctionCalls();
+      await sleep(150);
+      assert(resp.querySelector('[data-mcp-shorthand-hint]') === null, 'hint must wait while Stop is visible');
+      offset = 35000;
+      await sleep(150);
+      assert(resp.querySelector('[data-mcp-shorthand-hint]') === null, 'still waiting while Stop is visible past 30s');
+
+      // Now Stop disappears after >30s
+      page.setStop(false);
+      await waitFor(() => page.sentMessages.length >= 2, 6000, 'Stop->idle observer wakeup must trigger recovery even after >30s');
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  await runTest('Unified malformed_protocol recovery handles loading/stalled broken JSONL card without executing it', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { page, calls } = await setupTrustedToolTurn('/app/hld-malformed-stalled-recovery');
+
+    page.setStop(true);
+    const resp = document.createElement('model-response');
+    const pre = document.createElement('pre');
+    pre.textContent = [
+      '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+      '{"type": "parameter", "key": "project", "value": "~p8"}',
+      '{"type": "parameter", "key": "command", "value": "echo "ok""}',
+      '{"type": "function_call_end", "call_id": 2}',
+    ].join('\n');
+    resp.appendChild(pre);
+    document.body.appendChild(resp);
+
+    await waitFor(
+      () => resp.querySelector('.function-block.function-loading pre') !== null,
+      3000,
+      'broken JSONL with valid project param must render loading card with parameter preview <pre>',
+    );
+    assert(calls.length === 1, 'broken JSONL card must NEVER execute');
+
+    page.setStop(false);
+    await waitFor(
+      () => page.sentMessages.length >= 2,
+      6000,
+      'unified recovery must auto-recover malformed_protocol loading card even when parameter preview <pre> exists',
+    );
+    await sleep(400);
+    assert(page.sentMessages.length === 2, `expected exactly 1 auto-recovery send, got ${page.sentMessages.length - 1}`);
+    assert(calls.length === 1, 'broken JSONL card must still have 0 executions after recovery');
+  });
+
+  await runTest('Mixed-call response (completed card + broken loading card) shows manual hint only, no auto-resend, no rollback', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    const { page, calls } = await setupTrustedToolTurn('/app/hld-mixed-call-manual-only');
+
+    const resp = document.createElement('model-response');
+    const goodPre = document.createElement('pre');
+    goodPre.textContent = [
+      '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+      '{"type": "parameter", "key": "command", "value": "echo good"}',
+      '{"type": "function_call_end", "call_id": 2}',
+    ].join('\n');
+    const badPre = document.createElement('pre');
+    badPre.textContent = [
+      '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 3}',
+      '{"type": "parameter", "key": "command", "value": "echo "broken""}',
+      '{"type": "function_call_end", "call_id": 3}',
+    ].join('\n');
+    resp.append(goodPre, badPre);
+    document.body.appendChild(resp);
+
+    await waitFor(() => resp.querySelector('.function-block:not(.function-loading):not(.function-stalled)') !== null, 4000, 'good card must complete');
+    await waitFor(() => resp.querySelector('.function-block.function-loading') !== null, 4000, 'bad card must stay loading');
+    await waitFor(() => resp.querySelector('[data-mcp-shorthand-hint]') !== null, 4000, 'manual hint must appear for broken sibling card');
+    await sleep(600);
+
+    // Completed card must stay intact and not rolled back; no auto-recovery full-instructions message sent
+    assert(resp.querySelector('.function-block:not(.function-loading):not(.function-stalled)') !== null, 'completed card must NOT be rolled back');
+    assert(!page.sentMessages.some(m => m.includes(GEMINI_RECOVERY_NOTE_TEXT)), 'mixed-call response must NOT auto-resend recovery instructions');
+    assert(calls.length >= 2, 'good card execution must remain intact');
+  });
+
+  await runTest('Recovery banners anchor outside always-dark <code-block> on light pages (readable contrast, not wedged between cards)', async () => {
+    resetGeminiShorthandRecoveryForTests();
+    resetGeminiRecoveryBudgetForTests();
+    setPageBackground('rgb(255, 255, 255)', 'rgb(31, 31, 31)');
+    try {
+      const { page } = await setupTrustedToolTurn('/app/hld-banner-anchor-light-dark-codeblock');
+
+      const resp = document.createElement('model-response');
+      const msgContent = document.createElement('message-content');
+      const codeBlock = document.createElement('code-block');
+      codeBlock.style.display = 'block';
+      codeBlock.style.background = 'rgb(30, 31, 32)';
+      const pre = document.createElement('pre');
+      pre.textContent = [
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+        '{"type": "parameter", "key": "project", "value": "~p1"}',
+        '{"type": "parameter", "key": "command", "value": "echo "broken""}',
+        '{"type": "function_call_end", "call_id": 2}',
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 3}',
+        '{"type": "parameter", "key": "project", "value": "~p1"}',
+        '{"type": "parameter", "key": "command", "value": "echo ok"}',
+        '{"type": "function_call_end", "call_id": 3}',
+      ].join('\n');
+      codeBlock.appendChild(pre);
+      msgContent.appendChild(codeBlock);
+      resp.appendChild(msgContent);
+      document.body.appendChild(resp);
+
+      await waitFor(
+        () => resp.querySelectorAll('.function-block').length === 2,
+        4000,
+        'both cards should render inside <code-block>',
+      );
+      await waitFor(
+        () => resp.querySelector('[data-mcp-shorthand-hint]') !== null,
+        5000,
+        'manual hint should appear for broken card 1',
+      );
+
+      const hint = resp.querySelector<HTMLElement>('[data-mcp-shorthand-hint]')!;
+      assert(!codeBlock.contains(hint), 'shorthand hint must NOT sit inside always-dark <code-block>');
+      assert(codeBlock.nextElementSibling === hint, 'shorthand hint must anchor immediately after <code-block>');
+      assert(brightnessOf(getComputedStyle(hint).color) < 80, 'hint text must inherit dark text color on light page surface');
+
+      // Manual error-recovery entry must also anchor outside <code-block> and deduplicate cleanly
+      const card2 = resp.querySelectorAll<HTMLElement>('.function-block')[1];
+      showGeminiRecoveryManualEntry(card2, 'ERROR: invalid args', 1);
+      showGeminiRecoveryManualEntry(card2, 'ERROR: invalid args', 1);
+      const manualEntries = resp.querySelectorAll<HTMLElement>('[data-mcp-recovery-manual]');
+      assert(manualEntries.length === 1, `expected 1 manual entry, got ${manualEntries.length}`);
+      assert(!codeBlock.contains(manualEntries[0]), 'manual entry must NOT sit inside always-dark <code-block>');
+      assert(brightnessOf(getComputedStyle(manualEntries[0]).color) < 80, 'manual entry must inherit readable text color');
+
+      // Clicking shorthand hint retry button still uses original pre/response
+      const beforeRetryCount = page.sentMessages.length;
+      const hintBtn = hint.querySelector<HTMLButtonElement>('[data-mcp-shorthand-retry]')!;
+      clickTrusted(hintBtn);
+      await waitFor(
+        () =>
+          page.sentMessages.length > beforeRetryCount &&
+          page.sentMessages.slice(beforeRetryCount).some(m => m.includes(GEMINI_RECOVERY_NOTE_TEXT)),
+        4000,
+        'clicking anchored hint button must still trigger recovery',
+      );
+    } finally {
+      resetPageBackground();
+    }
+  });
+
+  await runTest('Stale shorthand hint retires when Card A recovers and sibling Card B finishes normally, but stays when another drift pre remains', async () => {
+    // Subcase A: Card A stalls (mounting hint) -> Card A recovers while Card B is still loading (hint kept)
+    // -> Card B finishes normally without ever stalling -> hint auto-retires (manual entry untouched)
+    {
+      resetGeminiShorthandRecoveryForTests();
+      resetGeminiRecoveryBudgetForTests();
+      await setupTrustedToolTurn('/app/hld-hint-cleanup-two-cards');
+
+      const resp = document.createElement('model-response');
+      const prose = document.createElement('p');
+      prose.textContent = 'Writing both files now.';
+      const codeBlock = document.createElement('code-block');
+      const pre = document.createElement('pre');
+      pre.textContent = [
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+        '{"type": "parameter", "key": "command", "value": "echo A"}',
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 3}',
+        '{"type": "parameter", "key": "command", "value": "echo B"}',
+      ].join('\n');
+      codeBlock.appendChild(pre);
+      resp.append(prose, codeBlock);
+      document.body.appendChild(resp);
+
+      await waitFor(() => resp.querySelectorAll('.function-block.function-loading').length === 2, 3000, 'both cards should start loading');
+      const cards = Array.from(resp.querySelectorAll<HTMLElement>('.function-block'));
+      const cardA = cards[0];
+      const cardB = cards[1];
+      const cardAId = cardA.getAttribute('data-block-id')!;
+
+      // Only Card A triggers abrupt-end warning -> hint mounts; Card B remains normal loading (never stalled)
+      document.dispatchEvent(new CustomEvent('stream-abruptly-ended', {
+        detail: { blockId: cardAId, element: cardA, rawContent: pre.textContent || '' },
+      }));
+      await waitFor(() => resp.querySelector('[data-mcp-shorthand-hint]') !== null, 2000, 'hint should mount when Card A stalls');
+      // Also mount a manual error entry to confirm completion cleanup never removes it
+      showGeminiRecoveryManualEntry(cardA, 'ERROR: runtime error', 1);
+      assert(resp.querySelector('[data-mcp-recovery-manual]') !== null, 'manual entry present');
+
+      // Card A closes first while Card B is still open -> hint must remain
+      pre.textContent = [
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+        '{"type": "parameter", "key": "command", "value": "echo A"}',
+        '{"type": "function_call_end", "call_id": 2}',
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 3}',
+        '{"type": "parameter", "key": "command", "value": "echo B"}',
+      ].join('\n');
+      renderFunctionCall(pre, { current: false });
+      await sleep(120);
+      assert(!cardA.classList.contains('function-stalled'), 'Card A stalled state cleared');
+      assert(cardB.classList.contains('function-loading'), 'Card B is still loading (never stalled)');
+      assert(resp.querySelector('[data-mcp-shorthand-hint]') !== null, 'hint must stay while sibling Card B is still incomplete');
+
+      // Card B now closes normally (without ever being stalled) -> justCompleted event must retire the stale hint
+      pre.textContent = [
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+        '{"type": "parameter", "key": "command", "value": "echo A"}',
+        '{"type": "function_call_end", "call_id": 2}',
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 3}',
+        '{"type": "parameter", "key": "command", "value": "echo B"}',
+        '{"type": "function_call_end", "call_id": 3}',
+      ].join('\n');
+      renderFunctionCall(pre, { current: false });
+      await waitFor(() => resp.querySelector('[data-mcp-shorthand-hint]') === null, 2000, 'stale shorthand hint must retire once all cards complete');
+      assert(resp.querySelector('[data-mcp-recovery-manual]') !== null, 'manual error-recovery entry must NOT be removed by protocol completion');
+    }
+
+    // Subcase B: Card A recovers, but a separate unresolved drift <pre> remains in the same response -> hint MUST stay
+    {
+      resetGeminiShorthandRecoveryForTests();
+      resetGeminiRecoveryBudgetForTests();
+      await setupTrustedToolTurn('/app/hld-hint-keep-when-other-drift');
+
+      const resp = document.createElement('model-response');
+      const prose = document.createElement('p');
+      prose.textContent = 'Checking both blocks.';
+      const preGood = document.createElement('pre');
+      preGood.textContent = [
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+        '{"type": "parameter", "key": "command", "value": "echo A"}',
+      ].join('\n');
+      const preDrift = document.createElement('pre');
+      preDrift.textContent = '{"tool":"webcodex.run_shell","args":{"command":"echo drifted"}}';
+      resp.append(prose, preGood, preDrift);
+      document.body.appendChild(resp);
+
+      await waitFor(() => resp.querySelector('.function-block.function-loading') !== null, 3000, 'Card A loading');
+      await waitFor(() => resp.querySelector('[data-mcp-shorthand-hint]') !== null, 3000, 'hint mounted');
+
+      preGood.textContent = [
+        '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+        '{"type": "parameter", "key": "command", "value": "echo A"}',
+        '{"type": "function_call_end", "call_id": 2}',
+      ].join('\n');
+      renderFunctionCall(preGood, { current: false });
+      await sleep(150);
+      assert(
+        resp.querySelector('[data-mcp-shorthand-hint]') !== null,
+        'hint must remain when another unresolved drift <pre> still exists in the same response',
+      );
+    }
+  });
   window.__testResults = results;
   window.__testsDone = true;
 }

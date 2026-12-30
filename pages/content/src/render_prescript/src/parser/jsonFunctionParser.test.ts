@@ -401,3 +401,222 @@ test('stripProtocolBlockWrappers accepts valid Markdown jsonl fences and localiz
   assert.equal(locSegs.length, 1);
   assert.equal(extractJSONParameters(locSegs[0]).command, 'pwd');
 });
+
+test('Issue #22 / Case 7: backslash escape repair preserves \\s, \\d, \\. inside string and array parameters', async () => {
+  const { containsJSONFunctionCalls, analyzeJSONSegment, extractJSONParameters, splitJSONFunctionSegments } =
+    await loadParser();
+
+  const arrayRegexCall = [
+    '{"type": "function_call_start", "name": "webcodex.edit_project_files", "call_id": 7}',
+    '{"type": "parameter", "key": "project", "value": "~p8"}',
+    String.raw`{"type": "parameter", "key": "changes", "value": [{"kind": "edit", "path": "a.ts", "edits": [{"old_text": "re = /\s+\d+\./", "new_text": "re = /\w+/"}]}]}`,
+    '{"type": "function_call_end", "call_id": 7}',
+  ].join('\n');
+
+  const info = containsJSONFunctionCalls(fakeBlock(arrayRegexCall));
+  assert.equal(info.detectionStatus, 'confirmed_mcp');
+  assert.equal(info.hasFunctionCalls, true);
+  assert.equal(info.isComplete, true);
+  assert.equal(info.hasParameters, true);
+
+  const segments = splitJSONFunctionSegments(arrayRegexCall);
+  assert.equal(segments.length, 1);
+  assert.equal(analyzeJSONSegment(segments[0]).isComplete, true);
+
+  const params = extractJSONParameters(segments[0]);
+  assert.equal(params.project, '~p8');
+  assert.equal(Array.isArray(params.changes), true);
+  assert.equal(params.changes[0].edits[0].old_text, String.raw`re = /\s+\d+\./`);
+  assert.equal(params.changes[0].edits[0].new_text, String.raw`re = /\w+/`);
+});
+
+test('Issue #22 / Case 6 & 7: structurally corrupted parameters block completion in single and multi-call segments', async () => {
+  const { containsJSONFunctionCalls, analyzeJSONSegment, extractJSONParameters, splitJSONFunctionSegments } =
+    await loadParser();
+
+  const brokenQuote = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "parameter", "key": "command", "value": "echo "ok""}',
+    '{"type": "function_call_end", "call_id": 1}',
+  ].join('\n');
+  const brokenInfo = containsJSONFunctionCalls(fakeBlock(brokenQuote));
+  assert.equal(brokenInfo.detectionStatus, 'confirmed_mcp');
+  assert.equal(brokenInfo.isComplete, false);
+  const brokenSegs = splitJSONFunctionSegments(brokenQuote);
+  assert.equal(brokenSegs.length, 1);
+  assert.equal(analyzeJSONSegment(brokenSegs[0]).isComplete, false);
+  assert.equal(extractJSONParameters(brokenSegs[0]).command, undefined);
+
+  const malformedArray = [
+    '{"type": "function_call_start", "name": "webcodex.edit_project_files", "call_id": 2}',
+    '{"type": "parameter", "key": "changes", "value": [{"kind": "edit" "path": "a.ts"}]}',
+    '{"type": "function_call_end", "call_id": 2}',
+  ].join('\n');
+  assert.equal(containsJSONFunctionCalls(fakeBlock(malformedArray)).isComplete, false);
+  assert.equal(analyzeJSONSegment(malformedArray).isComplete, false);
+
+  // Multi-call: segment 1 valid, segment 2 corrupted -> segment 1 complete, segment 2 incomplete, whole block incomplete
+  const mixedMulti = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "parameter", "key": "command", "value": "pwd"}',
+    '{"type": "function_call_end", "call_id": 1}',
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+    '{"type": "parameter", "key": "command", "value": "echo "bad""}',
+    '{"type": "function_call_end", "call_id": 2}',
+  ].join('\n');
+  assert.equal(containsJSONFunctionCalls(fakeBlock(mixedMulti)).isComplete, false);
+  const mixedSegs = splitJSONFunctionSegments(mixedMulti);
+  assert.equal(mixedSegs.length, 2);
+  assert.equal(analyzeJSONSegment(mixedSegs[0]).isComplete, true);
+  assert.equal(analyzeJSONSegment(mixedSegs[1]).isComplete, false);
+});
+
+test('Case 3: stripProtocolBlockWrappers strips standalone trailing fence with narrow Unicode suffix only for valid complete protocol prefix', async () => {
+  const { containsJSONFunctionCalls, splitJSONFunctionSegments, stripProtocolBlockWrappers } = await loadParser();
+
+  const case3 = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "parameter", "key": "command", "value": "echo 1"}',
+    '{"type": "function_call_end", "call_id": 1}',
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+    '{"type": "parameter", "key": "command", "value": "echo 2"}',
+    '{"type": "function_call_end", "call_id": 2}',
+    '``` 發行',
+  ].join('\n');
+
+  const info = containsJSONFunctionCalls(fakeBlock(case3));
+  assert.equal(info.detectionStatus, 'confirmed_mcp');
+  assert.equal(info.hasFunctionCalls, true);
+  assert.equal(info.isComplete, true);
+  assert.equal(splitJSONFunctionSegments(case3).length, 2);
+
+  // Reject trailing fence with code punctuation (semicolon/quotes/braces/extra backticks) or non-protocol prefix
+  const badSuffixes = [
+    '``` ;',
+    '``` "str"',
+    '``` ()',
+    '``` ```',
+    '``` ' + 'a'.repeat(40),
+  ];
+  const validPrefix = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "function_call_end", "call_id": 1}',
+  ].join('\n');
+  for (const suffix of badSuffixes) {
+    const raw = `${validPrefix}\n${suffix}`;
+    assert.equal(containsJSONFunctionCalls(fakeBlock(raw)).detectionStatus, 'not_mcp', `must reject ${suffix}`);
+  }
+
+  // Incomplete prefix (missing function_call_end) must NOT strip trailing fence suffix
+  const incompleteWithFence = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "parameter", "key": "command", "value": "echo 1"}',
+    '``` 發行',
+  ].join('\n');
+  assert.ok(stripProtocolBlockWrappers(incompleteWithFence).includes('發行'));
+  assert.equal(containsJSONFunctionCalls(fakeBlock(incompleteWithFence)).detectionStatus, 'not_mcp');
+});
+
+test('Literal LF/CRLF/TAB inside closed parameter strings are repaired byte-accurately while malformed structures stay rejected', async () => {
+  const {
+    containsJSONFunctionCalls,
+    analyzeJSONSegment,
+    extractJSONParameters,
+    extractJSONObjects,
+    extractCleanContent,
+    splitJSONFunctionSegments,
+  } = await loadParser();
+  const { classifyGeminiDrift } = await import('../recovery/driftClassifier');
+
+  // 15KB+ dual-call run_shell payload mimicking real Gemini output with literal LF, CRLF, TAB,
+  // and backslash immediately before literal LF/CR/TAB inside parameter #1 + clean call #2.
+  const padding = 'const pad = \\"ok\\";\\n'.repeat(800);
+  const literalDualCall = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "description", "text": "Write app.js"}',
+    '{"type": "parameter", "key": "project", "value": "~p1"}',
+    '{"type": "parameter", "key": "command", "value": "' +
+      padding +
+      'weekDates.map((d) => {\n\tconst x = 1;\r\nconst path = \'a\\\nb\';\\n' +
+      'const tail = \'c\\\\\nd\';"}',
+    '{"type": "function_call_end", "call_id": 1}',
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 2}',
+    '{"type": "parameter", "key": "project", "value": "~p1"}',
+    '{"type": "parameter", "key": "command", "value": "node --check app.js"}',
+    '{"type": "function_call_end", "call_id": 2}',
+  ].join('\n');
+
+  const info = containsJSONFunctionCalls(fakeBlock(literalDualCall));
+  assert.equal(info.detectionStatus, 'confirmed_mcp');
+  assert.equal(info.isComplete, true);
+  assert.equal(classifyGeminiDrift(literalDualCall), null, 'repaired parameter record must not classify as malformed_protocol');
+
+  const segs = splitJSONFunctionSegments(literalDualCall);
+  assert.equal(segs.length, 2);
+  assert.equal(analyzeJSONSegment(segs[0]).isComplete, true);
+  assert.equal(analyzeJSONSegment(segs[1]).isComplete, true);
+
+  const params1 = extractJSONParameters(segs[0]);
+  assert.equal(params1.project, '~p1');
+  assert.ok(params1.command.includes('weekDates.map((d) => {\n\tconst x = 1;\r\n'), 'LF, TAB, and CRLF must be preserved verbatim');
+  assert.ok(params1.command.includes("const path = 'a\\\nb';\n"), 'lone backslash before literal LF must preserve backslash and LF');
+  assert.ok(params1.command.includes("const tail = 'c\\\nd';"), 'escaped backslash before literal LF must preserve backslash and LF');
+  assert.equal(extractJSONParameters(segs[1]).command, 'node --check app.js');
+
+  // View-raw extraction (extractJSONObjects / extractCleanContent) must keep repaired parameter records verbatim
+  const rawObjects1 = extractJSONObjects(segs[0]);
+  assert.equal(rawObjects1.length, 5, 'repaired literal-newline parameter record must not be dropped from View Raw');
+  assert.ok(
+    rawObjects1[3].includes('weekDates.map((d) => {\n\tconst x = 1;\r\n'),
+    'View Raw must preserve the verbatim literal newline/tab/CRLF slice',
+  );
+  assert.ok(
+    extractCleanContent(`jsonl\n${segs[0]}`).includes('weekDates.map((d) => {\n\tconst x = 1;\r\n'),
+    'extractCleanContent must retain the repaired parameter line verbatim',
+  );
+  const regexEscapeCall = [
+    '{"type": "function_call_start", "name": "webcodex.search_project_texts", "call_id": 3}',
+    '{"type": "parameter", "key": "pattern", "value": "foo\\s+bar"}',
+    '{"type": "function_call_end", "call_id": 3}',
+  ].join('\n');
+  const rawRegexObjects = extractJSONObjects(regexEscapeCall);
+  assert.equal(rawRegexObjects.length, 3, 'repaired non-standard backslash parameter record must stay in View Raw');
+  assert.ok(rawRegexObjects[1].includes('"foo\\s+bar"'));
+
+  // Negative 1: unsupported control characters (NUL / BEL) inside parameter must stay rejected
+  const nulControl = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "parameter", "key": "command", "value": "echo \u0000bad"}',
+    '{"type": "function_call_end", "call_id": 1}',
+  ].join('\n');
+  assert.equal(analyzeJSONSegment(nulControl).isComplete, false);
+  assert.equal(extractJSONParameters(nulControl).command, undefined);
+  assert.equal(extractJSONObjects(nulControl).length, 2, 'NUL-corrupted parameter must stay omitted by extractJSONObjects');
+
+  // Negative 2: literal newline inside description (non-parameter record) stays rejected
+  const literalInDescription = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "description", "text": "line1\nline2"}',
+    '{"type": "parameter", "key": "command", "value": "pwd"}',
+    '{"type": "function_call_end", "call_id": 1}',
+  ].join('\n');
+  assert.equal(analyzeJSONSegment(literalInDescription).isComplete, false);
+  assert.equal(extractJSONObjects(literalInDescription).length, 3, 'literal-newline description must stay omitted by extractJSONObjects');
+
+  // Negative 3: missing closing quote glued to next JSONL parameter line stays rejected
+  const missingQuoteGlued = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "parameter", "key": "command", "value": "echo a',
+    '{"type": "parameter", "key": "other", "value": "ok"}',
+    '{"type": "function_call_end", "call_id": 1}',
+  ].join('\n');
+  assert.equal(analyzeJSONSegment(missingQuoteGlued).isComplete, false);
+  assert.equal(extractJSONParameters(missingQuoteGlued).command, undefined);
+
+  // Negative 4: missing function_call_end stays incomplete even with repaired parameter
+  const missingEnd = [
+    '{"type": "function_call_start", "name": "webcodex.run_shell", "call_id": 1}',
+    '{"type": "parameter", "key": "command", "value": "line1\nline2"}',
+  ].join('\n');
+  assert.equal(analyzeJSONSegment(missingEnd).isComplete, false);
+});
